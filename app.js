@@ -1,0 +1,714 @@
+'use strict';
+const VERSION='v1.0.5';
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
+const money=v=>nf.format(Number(v));
+// Peso có xu: làm tròn 2 số lẻ sau mỗi phép tính, giống php_ trong script.
+const php=v=>Math.round(v*100)/100;
+const vn=s=>s.split('-').reverse().join('/');
+const uuid=()=>crypto.randomUUID();
+const cash='Cash',bank='Bank transfer',methods=[cash,bank],types=['Dine in','Takeout'];
+const labels=['Sales','Receipts','Menu','Cash flow','Reports'];
+const paths=[
+'M3 9l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0M5 12v9h14v-9M10 21v-6h4v6',
+'M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6M9 12h6',
+'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+'M3 7h16v13H3zM3 7V5l14-2v4M20 12h-6v4h6z',
+'M4 20V10h3v10zM11 20V4h3v16zM18 20v-7h3v7z',
+'M4 6h5m4 0h7M4 18h10m4 0h2M4 12h1m4 0h11M9 4v4h4V4zM5 10v4h4v-4zM14 16v4h4v-4z',
+'M10 3a7 7 0 1 0 .01 0M15 15l6 6',
+'M3 6h17l-2 10H6L3 3H1M8 20h1m7 0h1',
+'M5 3h14v18l-3-2-4 2-4-2-3 2zM9 10h6M12 7v6',
+'M14 5H5v15h15v-9M11 12l7-7 2 2-7 7-3 1z'];
+const icon=i=>'<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[i]+'"/></svg>';
+const btn=(action,text,cls='',value='')=>`<button type="button" class="${cls}" data-act="${action}" data-val="${esc(value)}">${text}</button>`;
+const field=(id,label,v='',attrs='')=>`<label>${label}<input id="${id}" value="${esc(v)}" ${attrs}></label>`;
+const select=(id,label,values,v)=>`<label>${label}<select id="${id}">${values.map(a=>`<option ${v===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label>`;
+const amountField=(id,l,v='')=>field(id,l,v,'inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" maxlength="12" autocomplete="off" required');
+const tick=(id,label,on=false)=>`<label class="tick"><input type="checkbox" id="${id}" ${on?'checked':''}>${label}</label>`;
+const val=id=>$(id).value.trim();
+const number=id=>/^\d+([.]\d{1,2})?$/.test(val(id))?Number(val(id)):NaN;
+const pair=(a,b,cls='')=>`<div class="pair ${cls}"><span>${a}</span><b>${b}</b></div>`;
+const empty=t=>'<p class="empty">'+t+'</p>';
+const search=label=>`<div class="search">${icon(6)}<input id="search" type="search" placeholder="${label}" aria-label="${label}" autocomplete="off"></div>`;
+const sheetLink=()=>`<a class="button" href="${esc(state.url)}" target="_blank" rel="noopener">Open Google Sheets ↗</a>`;
+const skeleton=n=>'<div class="sk"></div>'.repeat(n);
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+/* ---------- Lưu trên máy ---------- */
+const PRE='otr105.';
+function load(k){try{return JSON.parse(localStorage.getItem(PRE+k))}catch{return null}}
+function store(k,v){try{if(v==null)localStorage.removeItem(PRE+k);else localStorage.setItem(PRE+k,JSON.stringify(v));return true}catch{return false}}
+const blank=()=>({id:uuid(),items:[],type:types[0],discount:0,table:'',note:''});
+let auth=load('auth'),state=null,cart=blank(),attempt=null,draftKey='draft';
+let tab=0,selling=false,category='',pin='',busy=false,orders=[],period='day',report=null,receipt=null;
+let nav=0,cache={},timer,expire,offline=false,loading=0;
+function persist(){if(!store(draftKey,{cart,attempt}))notice('This device could not save the cart. Keep the app open until the order is done.')}
+
+/* ---------- Máy chủ ---------- */
+// Quầy có nhiều máy cùng ghi: script báo bận thì đợi một chút rồi gửi lại, giống bản web.
+async function rpc(fn,...args){
+  for(let i=0;;i++){
+    try{return await call(fn,...args)}
+    catch(e){
+      if(!/OTR_QUEUE_WAIT|OTR_READ_AGAIN/.test(e.message))throw e;
+      if(i>=3)throw Error('The register is still syncing. Please try again.');
+      await new Promise(done=>setTimeout(done,300*2**i+Math.random()*450));
+    }
+  }
+}
+async function call(fn,...args){
+  if(!API_URL)throw Error('The app is not connected to the register yet.');
+  const stop=new AbortController(),wait=setTimeout(()=>stop.abort(),50000);
+  let answer;
+  try{
+    // text/plain để trình duyệt không gửi yêu cầu OPTIONS mà Apps Script không trả lời.
+    const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args}),credentials:'omit',cache:'no-store',signal:stop.signal});
+    answer=JSON.parse(await res.text());
+  }catch(e){
+    offline=!navigator.onLine;
+    const err=Error(offline?'This device is offline.':stop.signal.aborted?'No response yet. Please try again.':'Could not reach the register. Please try again.');err.network=true;throw err;
+  }finally{clearTimeout(wait)}
+  offline=false;
+  if(!answer.ok)throw Error(answer.error);
+  return answer.result;
+}
+const api=(action,data={})=>auth?rpc('api',auth.token,action,data):Promise.reject(Error('SESSION: Please unlock again.'));
+const plain=e=>(e.message||String(e)).replace(/^.*?Error: /,'');
+const expired=e=>plain(e).includes('SESSION:');
+function fail(e){
+  const msg=plain(e);
+  if(expired(e)){lockLocal(msg.replace(/^.*SESSION: */,''));return}
+  if($('lock').hidden||$('modal').open)notice(msg);else{$('pinError').textContent=msg;pin='';dots()}
+}
+function run(fn,b){
+  if(busy)return;
+  let r;try{r=fn()}catch(e){fail(e);return}
+  if(!r||!r.then)return;
+  setBusy(true,b);$('toast').hidden=true;
+  return r.catch(fail).finally(()=>setBusy(false,b));
+}
+function setBusy(on,b){
+  busy=on;$('shell').inert=on;$('content').inert=on;
+  if(b&&b.dataset.act!=='key')b.classList.toggle('working',on);
+}
+function track(on){loading+=on?1:-1;$('progress').hidden=!loading}
+
+/* ---------- Thông báo và hộp thoại ---------- */
+function notice(msg,action){
+  const box=$('toast'),top=$('confirm').open?$('confirm'):$('modal').open?$('modal'):document.body;
+  top.append(box);box.hidden=true;box.textContent=msg;
+  if(action){const b=document.createElement('button');b.type='button';b.textContent=action.text;b.onclick=action.run;box.append(b)}
+  void box.offsetWidth;box.hidden=false;clearTimeout(timer);if(!action)timer=setTimeout(()=>box.hidden=true,5000);
+}
+function dialog(title,body,save,submit){
+  receipt=null;
+  if($('modal').contains($('toast')))document.body.append($('toast'));
+  $('content').innerHTML=`<div class="row"><h2 class="grow">${title}</h2>${btn('close','×','close plain')}</div>`+
+    (submit?`<form>${body}<button class="primary full">${save}</button></form>`:body);
+  if(submit)$('content').querySelector('form').onsubmit=e=>{e.preventDefault();run(submit,$('content').querySelector('form>.primary'))};
+  $('content').querySelector('.close').setAttribute('aria-label','Close');
+  if(!$('modal').open)$('modal').showModal();
+  $('modal').scrollTop=0;
+}
+function closeBox(){
+  receipt=null;if($('modal').contains($('toast')))document.body.append($('toast'));
+  if($('modal').open)$('modal').close();$('content').innerHTML='';
+}
+function ask(text,yes='OK',danger=false){
+  const spinning=document.querySelector('.working');spinning?.classList.remove('working');
+  return new Promise(done=>{
+    const d=$('confirm');
+    $('confirmBody').innerHTML='<p>'+esc(text).replace(/\n/g,'<br>')+'</p><div class="row"><button type="button" class="grow">No</button><button type="button" class="primary grow">'+esc(yes)+'</button></div>';
+    const [no,ok]=d.querySelectorAll('button');
+    const end=v=>{d.oncancel=null;if(d.open)d.close();if(v)spinning?.classList.add('working');done(v)};
+    no.onclick=()=>end(false);ok.onclick=()=>end(true);d.oncancel=e=>{e.preventDefault();end(false)};
+    d.showModal();(danger?no:ok).focus();
+  });
+}
+
+/* ---------- Khóa và ca ---------- */
+function dots(){$('dots').innerHTML=Array.from({length:6},(_,i)=>'<i class="'+(i<pin.length?'on':'')+'"></i>').join('')}
+function lockHint(){const n=queue().length;$('lockHint').textContent=n?n+(n>1?' orders are':' order is')+' waiting to send. Unlock to continue.':'Enter your six-digit PIN'}
+function lockLocal(message=''){
+  clearTimeout(expire);clearTimeout(retryTimer);nav++;closeBox();if($('confirm').open)$('confirm').close();
+  auth=null;store('auth',null);state=null;report=null;cache={};orders=[];selling=false;pin='';
+  $('page').innerHTML=$('printer').innerHTML='';$('pinError').textContent=message;
+  dots();lockHint();$('lock').classList.remove('leaving');$('lock').hidden=false;$('shell').hidden=true;$('toast').hidden=true;
+}
+function press(k){
+  $('pinError').textContent='';$('dots').classList.remove('wrong');
+  pin=k==='del'?pin.slice(0,-1):(pin+k).slice(0,6);dots();
+  if(pin.length===6)return enterShift();
+}
+async function enterShift(){
+  const code=pin;$('dots').classList.add('wait');
+  try{
+    const opened=await rpc('openCounter',code);
+    auth=opened.session;auth.offset=auth.now-Date.now();store('auth',auth);
+    await start(opened.data,false);
+  }catch(e){$('dots').classList.add('wrong');navigator.vibrate?.(80);throw e}
+  finally{pin='';$('dots').classList.remove('wait');dots()}
+}
+function start(data,cached){
+  state=data;state.prior=null;state.priorTime=0;
+  if(!cached)store('state',data);
+  draftKey='draft.'+state.url;
+  const saved=load(draftKey);cart=saved?.cart||blank();attempt=saved?.attempt||null;
+  $('shop').textContent=state.settings.name;$('shell').hidden=false;
+  if(cached)$('lock').hidden=true;
+  else{$('lock').classList.add('leaving');setTimeout(()=>{if(state)$('lock').hidden=true},360)}
+  clearTimeout(expire);expire=setTimeout(checkExpiry,Math.max(0,auth.expires-Date.now()-auth.offset));
+  syncPill();go(0);
+  if(cached)refreshState();else warm();
+  flush();
+}
+// Mở app là thấy ngay dữ liệu đã lưu, rồi kiểm tra lại với máy chủ ở nền.
+async function refreshState(){
+  const active=state;track(true);
+  try{
+    const fresh=await api('init');if(state!==active)return;
+    Object.assign(state,fresh);store('state',fresh);$('shop').textContent=state.settings.name;
+    if(selling||tab===2){filters();products();if(selling)drawCart()}
+    warm();
+  }catch(e){if(state===active&&expired(e))fail(e);else if(state===active)notice('Using the menu saved on this device. '+plain(e))}
+  finally{track(false);syncPill()}
+}
+async function warm(){
+  const active=state;
+  try{const v=await api('orderPage',{prior:false,q:'',day:'',page:0});if(state===active){cache.orders=stamp(v);notePrior(v.prior);state.today=v.today}}
+  catch(e){if(state===active&&expired(e))fail(e)}
+}
+function checkExpiry(){if(auth&&Date.now()+auth.offset>=auth.expires){if(busy)expire=setTimeout(checkExpiry,250);else lockLocal('Session ended. Please enter the PIN again.')}}
+async function closing(){
+  if(queue().length){await flush();if(queue().length)throw Error(queue().length+' order(s) not saved yet. Finish them before closing the shift.')}
+  if(attempt)throw Error('The cart has a transaction with unknown status. Check it before closing the shift.');
+  showShift(await api('shiftPreview'),false);
+}
+function showShift(p,changed){
+  const [,,income,refund,expense,cashNet,bankNet,net]=p.totals;
+  const summary=(changed?'<p class="bad">Figures changed. Check again.</p>':'')+'<small>'+esc(p.period)+'</small><article>'+
+    pair('Paid receipts today',String(p.dayCount))+pair('Net POS sales',money(p.posRevenue))+pair('Outside POS sales',money(p.dayOutside))+pair('Daily sales',money(p.posRevenue+p.dayOutside),'total')+
+    '</article><article><h3>Shift cash flow</h3>'+pair('Other income',money(income-p.outsideRevenue-p.extraRevenue))+pair('Refund',money(refund))+pair('Other expenses',money(expense))+
+    pair('Net cash',money(cashNet))+pair('Net transfers',money(bankNet))+pair('Net total',money(net),'total')+pair('All outstanding orders',money(p.totals[8]))+'</article>';
+  dialog('Shift summary',summary,'Continue to PIN',()=>confirmShift(p,summary));
+}
+function confirmShift(p,summary){
+  dialog('Close shift',summary+field('shiftPin','Enter PIN to close the shift and lock','','type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required'),'Close and lock',async()=>{
+    const code=val('shiftPin');$('shiftPin').value='';
+    const r=await rpc('closeShift',auth.token,code,p.totals);
+    if(r.changed)return showShift(r.changed,true);
+    lockLocal('Shift closed at '+r.time+' · '+r.count+' receipts · Net '+money(r.net));
+  });$('shiftPin').focus();
+}
+
+/* ---------- Hàng đợi đơn: đơn mới nằm trên máy cho tới khi máy chủ xác nhận ---------- */
+let flushing=null,retryTimer,tries=0;
+const queue=()=>load('queue')||[];
+function forgetReports(){for(const k in cache)if(k.startsWith('report'))delete cache[k]}
+function patchJob(key,change){return store('queue',queue().flatMap(j=>j.data.key!==key?[j]:change?[{...j,...change}]:[]))}
+function flush(){
+  if(!flushing)flushing=drain().finally(()=>{flushing=null;syncPill()});
+  return flushing;
+}
+async function drain(){
+  clearTimeout(retryTimer);
+  while(auth&&state){
+    const job=queue().find(j=>!j.error);if(!job)return;
+    syncPill();
+    let o;
+    try{o=await api(job.action,job.data)}
+    catch(e){
+      if(expired(e)){fail(e);return}
+      tries++;retryTimer=setTimeout(flush,[3000,8000,20000,60000][Math.min(tries-1,3)]);return;
+    }
+    tries=0;
+    if(o.rejected){
+      patchJob(job.data.key,{error:o.rejected});notice('An order was not saved: '+o.rejected);
+      if(state)try{state.menu=await api('menu');if(selling){filters();products()}}catch{}
+    }else{patchJob(job.data.key,null);synced(job,o)}
+  }
+}
+function synced(job,o){
+  delete cache.orders;forgetReports();
+  if(!state)return;
+  if(job.action==='save')notice('Order saved #'+o.no);
+  if(receipt===o.id&&$('modal').open)showReceipt(o,true);
+  if(tab===1&&!selling&&!$('modal').open&&!busy)loadOrders();else warm();
+}
+function syncPill(){
+  const el=$('sync'),q=queue(),bad=q.filter(j=>j.error).length,wait=q.length-bad;
+  el.className='sync '+(bad||tries>2&&wait?'error':wait||offline?'wait':'');
+  el.textContent=bad?bad+' to review':wait?(tries?wait+' not sent, retrying':'Saving '+wait+'…'):offline?'Offline':'Register open';
+}
+function showQueue(){
+  const q=queue();
+  dialog('Orders waiting to save',q.length?'<p>These orders are only on this device. Do not delete the app until they are sent.</p>'+q.map(j=>'<article>'+pair(j.action==='pay'?'Paid · '+esc(j.data.method):'Saved order, unpaid',money(j.data.total))+
+    '<small>'+j.data.items.map(v=>v.qty+' × '+esc(v.name)).join(', ')+'</small>'+(j.error?'<p class="bad">'+esc(j.error)+'</p><div class="row">'+btn('dropJob','Discard','plain bad',j.data.key)+btn('fixJob','Fix in cart','primary grow',j.data.key)+'</div>':'')+'</article>').join('')+(q.some(j=>!j.error)?btn('sendNow','Send now','primary full'):''):
+    empty('All orders are saved to Google Sheets.'));
+}
+
+/* ---------- Điều hướng ---------- */
+function show(html){$('page').innerHTML=html;$('page').classList.remove('in');void $('page').offsetWidth;$('page').classList.add('in')}
+function go(i,editing=false,prior=false){
+  nav++;closeBox();tab=i;selling=i===0&&editing;category='';window.scrollTo(0,0);
+  if(!$('tabs').children.length)$('tabs').innerHTML=labels.map((l,j)=>btn('tab',icon(j)+l,'',j)).join('');
+  $('tabs').style.setProperty('--i',i);
+  [...$('tabs').children].forEach((b,j)=>{b.classList.toggle('active',i===j);if(i===j)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  if((i||editing)&&!history.state?.otr)history.pushState({otr:1},'');
+  if(selling){
+    show(`<div class="sale"><section><div class="row"><h1 class="grow">${cart.table?'Table '+esc(cart.table):cart.no?'Edit order #'+esc(cart.no):'Choose items'}</h1><span class="muted" id="count"></span></div>${search('Find an item…')}<div id="filters"></div><div id="products"></div></section><aside id="cart" aria-label="Cart"></aside><div id="scrim" data-act="back"></div><div id="dock"></div></div>`);
+    // Animation tạo transform trên .sale sẽ làm lệch thanh giỏ cố định, nên bỏ ở màn này.
+    $('page').classList.remove('in');
+    $('search').oninput=()=>products();filters();products(true);drawCart();
+  }else if(i===0)home();
+  else if(i===1)invoices(prior);
+  else if(i===2){
+    show(`<div class="row"><h1 class="grow">Menu</h1>${btn('manageCats','Categories')}${btn('edit','＋ Add item','primary')}</div>${search('Find an item…')}<div id="filters"></div><div id="products"></div>`);
+    $('search').oninput=()=>products();filters();products(true);
+  }else if(i===3)ledger();
+  else drawReport();
+}
+function home(){
+  const n=cart.items.reduce((s,v)=>s+v.qty,0);
+  show('<h1>Sales</h1><div class="launch">'+btn('newOrder',icon(8)+'New order','primary')+btn('chooseOrder',icon(9)+'Edit order')+'</div><div class="lines">'+
+    (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div>');
+  priorBanner();
+}
+function notePrior(p){if(state&&p){state.prior=p;state.priorTime=Date.now();priorBanner()}}
+function priorBanner(){
+  const el=$('priorBox');if(!el||!state)return;
+  const p=state.prior;
+  el.innerHTML=p&&p.count?btn('priorOrders','<span><b>Unpaid receipts</b><small>'+p.count+' from previous days · '+money(p.amount)+'</small></span><span aria-hidden="true">›</span>','full'):'';
+  if(!state.priorTime||Date.now()-state.priorTime<45000||state.checking)return;
+  const active=state;active.checking=true;
+  api('priorDue').then(v=>{if(state===active)notePrior(v)}).catch(e=>{if(state===active&&expired(e))fail(e)}).finally(()=>{active.checking=false});
+}
+// Hiện bản đã có ngay lập tức, tải bản mới ở nền, chỉ vẽ lại khi số liệu khác.
+async function view(key,fetcher,render,target){
+  const id=nav,old=key&&cache[key];
+  if(old)render(old);else $(target).innerHTML=skeleton(4);
+  track(true);
+  try{
+    const v=await fetcher();if(!state)return;
+    if(key)cache[key]=v;
+    if(id===nav&&(!old||JSON.stringify(old)!==JSON.stringify(v)))render(v);
+  }catch(e){
+    if(id!==nav||!state)return;
+    if(expired(e))return fail(e);
+    if(old)notice('Showing earlier figures. '+plain(e));else $(target).innerHTML=empty(esc(plain(e)))+btn('reload','Try again','full');
+  }finally{track(false)}
+}
+
+/* ---------- Bán hàng ---------- */
+function filters(){
+  const cats=[...new Set(state.menu.filter(p=>tab||p.available).map(p=>p.category))];
+  if(category&&!cats.includes(category))category='';
+  $('filters').innerHTML=['',...cats].map(c=>btn('category',esc(c||'All'),c===category?'active':'',c)).join('');
+}
+let tiles=new Map();
+function products(enter){
+  if(!$('products'))return;
+  const inCart=new Set(cart.items.map(v=>v.id));
+  const a=state.menu.filter(p=>(tab||p.available||inCart.has(p.id))&&(!category||p.category===category)&&norm(p.name).includes(norm(val('search'))));
+  const box=$('products');
+  if(tab){
+    box.className='list two';box.innerHTML=a.map(p=>`<article class="row"><span class="emoji">${esc(p.icon||'☕')}</span><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.category)}</small></span><div class="right"><b>${money(p.price)}</b><small class="${p.available?'good':'bad'}">${p.available?'Available':'Hidden'}</small></div>${btn('edit','Edit','',p.id)}</article>`).join('')||empty('No matching items.');
+    return;
+  }
+  $('count').textContent=a.length+' items';
+  const groups=new Map();
+  for(const p of a){const m=p.category==='Wine'&&p.name.match(/^(.+) · (Glass|Bottle)$/),k=m?'wine:'+m[1]:p.id;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(p)}
+  tiles=new Map();
+  box.className='grid';
+  box.innerHTML=[...groups].map(([k,g],i)=>{const html=tileHTML(g);tiles.set(k,{g,html});return `<div class="tile ${g.some(p=>inCart.has(p.id))?'chosen':''}" data-tile="${esc(k)}" style="--n:${i}">${html}</div>`}).join('')||empty('No matching items.');
+  if(enter){void box.offsetWidth;box.classList.add('in')}
+}
+function tileHTML(g){
+  const qty=id=>cart.items.reduce((n,v)=>n+(v.id===id?v.qty:0),0),p=g[0];
+  if(p.category==='Wine'&&/ · (Glass|Bottle)$/.test(p.name))return '<div class="wine"><span class="emoji">'+esc(p.icon||'🍷')+'</span><b>'+esc(p.name.replace(/ · (Glass|Bottle)$/,''))+'</b>'+g.map(v=>btn('add','<span>'+esc(v.name.split(' · ').pop())+' '+(qty(v.id)?'<em>'+qty(v.id)+'</em>':'')+'</span>'+money(v.price),'',v.id)).join('')+'</div>';
+  const n=qty(p.id);
+  return btn('add',`<span class="emoji">${esc(p.icon||'☕')}</span><b>${esc(p.name)}</b><strong>${money(p.price)}</strong>${n?'<em>'+n+'</em>':''}`,'product',p.id)+
+    (n?`<div class="tools2"><button type="button" data-act="cupOf" data-val="${esc(p.id)}" aria-label="Customize one ${esc(p.name)}">${icon(9)}</button><button type="button" data-act="minusOf" data-val="${esc(p.id)}" aria-label="Remove one ${esc(p.name)}">−</button></div>`:'');
+}
+// Nút nhanh trên ô món tác động vào dòng tiêu chuẩn, nếu không có thì dòng thêm sau cùng.
+function lineOf(id){const i=cart.items.findIndex(v=>v.id===id&&(!v.pref||v.pref==='Iced'));return i>=0?i:cart.items.findLastIndex(v=>v.id===id)}
+const stepper=(v,i)=>`<div class="step"><button type="button" data-act="lineMinus" data-val="${i}" aria-label="Remove one ${esc(v.name)}">−</button><b>${v.qty}</b><button type="button" data-act="linePlus" data-val="${i}" aria-label="Add one ${esc(v.name)}">＋</button></div>`;
+// Chỉ thay đúng ô món vừa đổi, không vẽ lại cả menu.
+function refreshTiles(){
+  for(const el of $('products').querySelectorAll('[data-tile]')){
+    const t=tiles.get(el.dataset.tile),html=tileHTML(t.g);
+    if(html===t.html)continue;
+    t.html=html;el.innerHTML=html;el.classList.toggle('chosen',t.g.some(p=>cart.items.some(v=>v.id===p.id)));
+    el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump');
+  }
+}
+const sub=()=>php(cart.items.reduce((s,p)=>s+p.qty*p.price,0));
+function stale(v){if(cart.status==='PAID'&&cart.originalIds?.includes(v.id))return false;return !state.menu.some(p=>p.id===v.id&&p.available&&p.price===v.price&&p.name===v.name)}
+let drawn=new Set();
+function drawCart(){
+  const el=$('cart');if(!el||!selling)return;
+  const n=cart.items.reduce((s,v)=>s+v.qty,0),locked=!!attempt,keys=new Set(cart.items.map(v=>v.id+'|'+v.pref)),scroll=el.querySelector('.list')?.scrollTop||0;
+  el.innerHTML=`<div class="row"><h2 class="grow">${esc(cart.no?'#'+cart.no:'Cart')} · ${n}</h2>${locked||!n?'':btn('clear','Clear','plain bad')}${btn('back','×','plain close mobile')}</div>
+  <div class="list">${cart.items.map((v,i)=>`<div class="item ${drawn.has(v.id+'|'+v.pref)?'':'new'}">${locked?`<span class="info"><b>${esc(v.name)}</b></span>× ${v.qty}`:btn('cup',`<b>${esc(v.name)}</b><small>${esc(v.pref||'Iced')}${stale(v)?' · <span class="bad">Price changed</span>':''}</small>`,'info',i)+stepper(v,i)}<strong>${money(v.price*v.qty)}</strong></div>`).join('')||empty('Tap an item to add it.')}</div>
+  ${locked?'<p>Status unknown. Keep the order open and retry.</p>'+btn('retry','Retry transaction','primary full'):
+  `<div class="segment">${types.map(t=>btn('type',t,cart.type===t?'active':'',t)).join('')}</div>
+  <div class="row"><div class="grow muted">Subtotal<b class="block" style="color:var(--ink)">${money(sub())}</b></div><div class="grow">${field('discount','Discount (₱)',cart.discount>0?cart.discount:'','inputmode="decimal" maxlength="12" placeholder="0" autocomplete="off"')}</div></div><div id="totals"></div>`}`;
+  const list=el.querySelector('.list');list.scrollTop=scroll;if(cart.items.some(v=>!drawn.has(v.id+'|'+v.pref)))list.querySelector('.new:last-child')?.scrollIntoView({block:'nearest'});
+  drawn=keys;
+  if(!locked)$('discount').oninput=()=>{cart.discount=val('discount')===''?0:number('discount');if(isNaN(cart.discount))cart.discount=-1;persist();totals()};
+  totals();
+}
+function totals(){
+  const total=php(sub()-cart.discount),err=total<0||cart.discount<0,n=cart.items.reduce((s,v)=>s+v.qty,0),paid=cart.status==='PAID',off=err||(!n&&!paid);
+  if(!attempt){
+    $('totals').innerHTML=pair('Total',err?'Invalid discount':money(total),'total')+
+      (cart.items.some(stale)?btn('refresh','Refresh prices','full'):paid?btn('propose','Save changes','primary full'):
+      '<div class="row">'+btn('save',cart.no?'Update':'Save order','grow')+btn('checkout','Pay','primary grow')+'</div>');
+    $('totals').querySelectorAll('button').forEach(b=>{if(b.dataset.act!=='refresh')b.disabled=off});
+  }
+  const dock=$('dock');
+  dock.classList.toggle('off',!n&&!paid&&!attempt);
+  dock.innerHTML='<div class="row">'+(attempt?btn('retry','Retry transaction','primary full'):btn('cart',icon(7)+'<b class="bump">'+n+'</b>')+
+    btn(paid?'propose':'checkout','<span>'+(paid?'Save edits':'Pay')+'</span><b class="grow right">'+(err?'Review discount':money(total))+'</b>','primary grow'))+'</div>';
+  if(!attempt)dock.querySelector('.primary').disabled=off;
+}
+function changed(){persist();refreshTiles();drawCart()}
+function lineQty(i,delta){
+  if(attempt)return;const v=cart.items[i];if(!v)return;
+  if(!v.pref)v.pref='Iced';v.qty=Math.min(999,v.qty+delta);cart.items=cart.items.filter(k=>k.qty>0);changed();
+}
+function add(id){
+  if(attempt)return notice('Check the pending transaction.');
+  let v=cart.items.find(p=>p.id===id&&(!p.pref||p.pref==='Iced'));
+  if(!v){const p=state.menu.find(p=>p.id===id&&p.available);if(!p)return;v={id,name:p.name,price:p.price,qty:0};cart.items.push(v)}
+  if(!v.pref)v.pref='Iced';v.qty=Math.min(999,v.qty+1);navigator.vibrate?.(8);changed();
+}
+const prefGroups=[['Regular','Less sugar','Extra sugar'],['Iced','Hot','Extra ice','Less ice']];
+function editCup(i){
+  if(attempt)return;
+  const v=cart.items[i],parts=(v.pref||'Iced').split(' · ');
+  dialog('Customize one · '+esc(v.name),prefGroups.map((g,j)=>'<b>'+['Sugar','Preparation'][j]+'</b><div class="chips">'+g.map((k,m)=>`<label><input type="radio" name="pref${j}" value="${k}" ${(g.find(x=>parts.includes(x))||g[0])===k?'checked':''}><span>${k}</span></label>`).join('')+'</div>').join(''),'Apply to this drink',()=>{
+    const pref=[0,1].map(j=>$('content').querySelector('[name=pref'+j+']:checked').value).filter(k=>k!=='Regular').join(' · ');
+    if(pref!==(v.pref||'')){
+      const dest=cart.items.find(k=>k.id===v.id&&(k.pref||'')===pref);
+      if(dest&&dest.qty>=999)throw Error('Quantity limit reached.');
+      v.qty--;if(dest)dest.qty++;else cart.items.push({...v,qty:1,pref});
+      cart.items=cart.items.filter(k=>k.qty>0);
+    }
+    closeBox();changed();
+  });
+}
+function checkout(method=cash){
+  if(!cart.items.length||cart.discount<0||cart.discount>sub()||cart.items.some(stale))throw Error('Check items and discount.');
+  const due=php(sub()-cart.discount);
+  dialog('Pay',pair('Amount due',money(due),'total')+'<div class="segment">'+methods.map(m=>btn('method',m,m===method?'active':'',m)).join('')+'</div>'+
+    (method===cash?amountField('received','Cash received (₱)')+'<div class="quick">'+btn('denom','Exact','',due)+[100,200,500,1000].map(n=>btn('denom','₱'+n,'',n)).join('')+'</div><div id="change"></div>'+select('changeMethod','Return change via',methods,cash):tick('verified','Bank transfer received in full'))+
+    '<button type="button" id="pay" data-act="pay" class="primary full" disabled>Confirm payment</button>');
+  if(method===cash){$('received').oninput=calc;calc()}
+  else $('verified').onchange=()=>{$('pay').disabled=!$('verified').checked};
+}
+function calc(){
+  const diff=php(number('received')-php(sub()-cart.discount));
+  $('pay').disabled=!(diff>=0);
+  $('change').innerHTML=pair(diff<0?'Balance due':'Change',isNaN(diff)?'—':money(Math.abs(diff)),diff<0?'bad':'good');
+}
+const clock=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Manila',dateStyle:'short',timeStyle:'medium'});
+function localReceipt(d){
+  const [day,time]=clock.format(new Date(Date.now()+(auth.offset||0))).split(' ');
+  return {...d,no:'',day:state.today,actualDay:day,time,subtotal:php(d.items.reduce((s,v)=>s+v.qty*v.price,0)),status:'PAID',change:d.method===cash?php(d.cash-d.total):''};
+}
+function submitOrder(action){
+  if(!attempt){
+    const data={...cart,key:uuid(),total:php(sub()-cart.discount)};
+    if(action==='pay'){
+      data.method=$('received')?cash:bank;
+      if(data.method===cash){data.cash=number('received');data.changeMethod=val('changeMethod')}else data.confirmed=$('verified').checked;
+    }
+    // Đơn mới: ghi vào hàng đợi trên máy rồi trả màn hình ngay. Mã giao dịch chống ghi trùng khi gửi lại.
+    if(!cart.version&&store('queue',[...queue(),{action,data,at:Date.now()}])){
+      cart=blank();persist();closeBox();
+      if(action==='pay')showReceipt(localReceipt(data));else notice('Order received, saving…');
+      products();drawCart();$('cart')?.classList.remove('open');flush();return;
+    }
+    attempt={action,data};persist();
+  }
+  return sendAttempt();
+}
+async function sendAttempt(){
+  const req=attempt;let o;
+  try{o=await api(req.action,req.data)}
+  catch(e){closeBox();if(state)drawCart();throw e}
+  if(o.rejected){
+    attempt=null;persist();closeBox();drawCart();
+    try{state.menu=await api('menu');filters();products();drawCart()}catch{}
+    throw Error(o.rejected);
+  }
+  delete cache.orders;forgetReports();
+  if(o.day!==state.today){state.prior=null;state.priorTime=1}
+  cart=blank();attempt=null;persist();$('cart')?.classList.remove('open');
+  if(selling){products();drawCart()}
+  if(req.action==='pay')showReceipt(o);else{closeBox();notice('Order saved #'+o.no)}
+  warm();
+}
+
+/* ---------- Hóa đơn ---------- */
+const statuses={UNPAID:'Unpaid',PAID:'Paid',REFUNDED:'Refunded'};
+const stamp=v=>{Object.defineProperty(v,'loaded',{value:Date.now(),configurable:true});return v};
+let priorMode=false,pageNo=0,ordersAt=0;
+function invoices(prior){
+  priorMode=prior;pageNo=0;
+  show(prior?'<h1>Unpaid · Previous days</h1><div class="tools">'+search('Receipt no.')+btn('chooseOrder','Today')+'</div><div id="results"></div>':
+    '<h1>Receipts</h1><div class="tools">'+search('Receipt no.')+field('day','Business day',state.today,'type="date"')+'</div><div id="queued"></div><div id="results"></div>');
+  let wait;$('search').oninput=()=>{clearTimeout(wait);wait=setTimeout(()=>{if($('results'))loadOrders()},450)};
+  if(!prior)$('day').onchange=()=>loadOrders();
+  loadOrders();
+}
+function loadOrders(page=0){
+  if(!$('results'))return;
+  nav++;pageNo=page;
+  const q=val('search'),day=priorMode?'':val('day'),plainView=!priorMode&&!q&&!page&&(!day||day===state.today);
+  if($('queued')){const j=queue().filter(j=>!j.error);$('queued').innerHTML=j.length?'<article><b>Saving '+j.length+' order(s) · '+money(j.reduce((s,v)=>s+v.data.total,0))+'</b></article>':''}
+  return view(plainView?'orders':'',async()=>stamp(await api('orderPage',{prior:priorMode,q,day:plainView?'':day,page})),drawOrders,'results');
+}
+function drawOrders(r){
+  state.today=r.today;if($('day')&&!$('day').value)$('day').value=r.day;
+  orders=r.list;ordersAt=r.loaded;notePrior(r.prior);
+  const {count,amount,pages,page}=r;pageNo=page;
+  const pager=pages>1?'<div class="row">'+(page?btn('orderPage','‹ Previous','',page-1):'')+'<b class="grow" style="text-align:center">Page '+(page+1)+' / '+pages+'</b>'+(page+1<pages?btn('orderPage','Next ›','',page+1):'')+'</div>':'';
+  $('results').innerHTML=(count?'<article><b>Unpaid receipts: '+count+' · '+money(amount)+'</b></article>':'')+(orders.map(invoiceCard).join('')||empty('No receipts.'))+pager;
+}
+function invoiceCard(o){
+  const current=o.day===state.today;
+  const head=`<div class="row"><b class="grow">#${esc(o.no)}${o.table?' · Table '+esc(o.table):''}</b><span class="badge ${o.status==='PAID'?'good':o.status==='REFUNDED'?'bad':''}">${statuses[o.status]}</span></div>
+    <small>${vn(o.day)} · ${o.time} · ${esc(o.method||o.type)}</small><div class="row"><strong class="grow">${money(o.total)}</strong>${current?'<span class="hint"></span>':''}</div>`;
+  return `<article class="bill">${current?`<details data-bill="${esc(o.id)}"><summary>${head}</summary><div class="items" aria-live="polite"></div></details>`:head}<div class="row acts">
+    ${btn('deleteInvoice','Delete','plain bad',o.id)}${o.status==='UNPAID'?btn('cancel','Cancel','plain bad',o.id)+btn('reopen','Open order','',o.id):
+      (o.pending?btn('settlement','Settle balance','primary',o.pending):o.status==='PAID'?btn('reopen','Edit order','',o.id):'')+(o.status==='PAID'&&!o.pending&&o.total?btn('refund','Refund','plain bad',o.id):'')+btn('view','View / Print','',o.id)}</div></article>`;
+}
+document.addEventListener('toggle',async e=>{
+  const box=e.target;
+  if(!box.matches?.('details[data-bill]')||!box.open||box.dataset.loading)return;
+  const card=orders.find(v=>v.id===box.dataset.bill);if(!card||!state)return;
+  if(box.dataset.ready&&Date.now()-Number(box.dataset.ready)<30000)return;
+  const panel=box.querySelector('.items');box.dataset.loading='1';if(!panel.innerHTML)panel.textContent='Loading items…';
+  try{
+    const bill=card.quick&&Date.now()-ordersAt<30000?card.quick:await api('preview',{id:card.id});
+    if(!box.isConnected)return;box.dataset.ready=Date.now();
+    panel.innerHTML='<b>'+bill.items.reduce((n,i)=>n+Number(i.qty),0)+' items · '+esc(bill.type)+'</b>'+(bill.pending?'<p>Adjustment pending. Showing confirmed items.</p>':'')+
+      bill.items.map(i=>'<div class="pair"><b>'+Number(i.qty)+' ×</b><span>'+esc(i.name)+(i.pref?'<small>'+esc(i.pref)+'</small>':'')+'</span></div>').join('')+(bill.note?'<div>'+esc(bill.note)+'</div>':'');
+  }catch(err){if(expired(err))return fail(err);panel.textContent='Could not load items. Collapse and reopen to retry.'}
+  finally{delete box.dataset.loading}
+},true);
+async function reopen(id){
+  if(attempt)return notice('Check the pending transaction in the cart first.');
+  if((cart.items.length||cart.version||cart.table||cart.note||cart.discount)&&!await ask('Replace the current cart? Unsaved edits will be lost.','Replace'))return;
+  const o=await api('detail',{id});
+  if(!['PAID','UNPAID'].includes(o.status)||o.pending)throw Error('Order is no longer editable.');
+  cart={...o,originalIds:o.items.map(v=>v.id)};persist();go(0,true);
+}
+function showReceipt(o,update){
+  const c=state.settings,scroll=$('modal').scrollTop;
+  const logo=/^https:\/\//i.test(c.logo)?'<img referrerpolicy="no-referrer" src="'+esc(c.logo)+'" alt="">':'<img alt="ON THE ROCKS" src="icons/receipt-logo.png">';
+  const html=`<section class="paper w${c.width==='58'?58:80}">${logo}<h2>${esc(c.name)}</h2>
+  ${[c.address,c.phone].filter(Boolean).map(v=>'<div>'+esc(v)+'</div>').join('')}
+  <hr><b>SALES RECEIPT</b><div>${o.no?'#'+esc(o.no):'Getting number…'}</div><div>${vn(o.actualDay||o.day)} · ${o.time}</div>${o.actualDay&&o.actualDay!==o.day?'<div>Business day · '+vn(o.day)+'</div>':''}
+  <div>${esc(o.type)}${o.table?' · Table '+esc(o.table):''}</div>${o.status==='REFUNDED'?'<b>REFUNDED</b>':o.status==='UNPAID'?'<b>UNPAID</b>':''}<hr>
+  ${o.items.map(v=>'<div class="left">'+esc(v.name)+(v.pref?' · '+esc(v.pref):'')+'</div>'+pair(v.qty+' × '+money(v.price),money(php(v.qty*v.price)))).join('')}<hr>
+  ${pair('Subtotal',money(o.subtotal))}${pair('Discount',money(o.discount))}${pair('<b>Total</b>',money(o.total),'grand')}
+  ${o.adjusted?'<b>Adjusted order</b>':''}${pair(o.adjusted?'Original payment':'Payment',esc(o.method))}${!o.adjusted&&o.method===cash?pair('Received',money(o.cash))+pair('Change',money(o.change)):''}
+  ${o.note?'<p>Notes · '+esc(o.note)+'</p>':''}<hr>${esc(c.footer)}</section>`;
+  $('printer').innerHTML=o.no?html:'';
+  const fresh=!o.no,mark=fresh||update?'<div class="done"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25"/><path d="M15 27l8 8 15-17" '+(update?'style="animation:none"':'')+'/></svg><b>'+(update?'Order saved #'+esc(o.no):'Paid'+(o.change?' · Change '+money(o.change):''))+'</b></div>':'';
+  dialog('Receipt',mark+html+'<div class="row">'+btn('close','Done','grow')+btn('print',o.no?'Print / Save PDF':'Waiting for number…','primary grow')+'</div>');
+  $('content').querySelector('[data-act=print]').disabled=!o.no;
+  receipt=o.id;if(update)$('modal').scrollTop=scroll;
+}
+function reason(action,id){
+  const o=orders.find(v=>v.id===id);
+  dialog(action==='refund'?'Full refund '+money(o.total):'Void entry',(action==='refund'?select('refundMethod','Refund via',methods,o.method):'')+field('reason','Reason','','required maxlength="150"'),'Confirm',async()=>{
+    await api(action,{id,reason:val('reason'),method:action==='refund'?val('refundMethod'):undefined});
+    cache={};closeBox();if(action==='refund')loadOrders(pageNo);else ledger();
+  });
+}
+async function settlement(key){
+  const r=await api('request',{key}),d=php(r.total-r.old);
+  dialog('Adjust receipt',pair('Old total',money(r.old))+pair('New total',money(r.total))+pair(d<0?'Refund due':'Collect balance',money(Math.abs(d)),'total')+(d?select('settleMethod','Method',methods):''),
+    d<0?'Confirm refund':d>0?'Confirm collected':'Confirm update',async()=>{
+      const o=await api('settle',{...r,confirmed:true,method:d?val('settleMethod'):''});
+      cache={};go(1);showReceipt(o);
+    });
+}
+
+/* ---------- Menu ---------- */
+function edit(id){
+  const p=state.menu.find(v=>v.id===id)||{id:uuid(),available:true};
+  dialog(id?'Edit item':'Add item',field('name','Item name',p.name,'required maxlength="80"')+field('cat','Category',p.category,'required maxlength="50" list="catChoices"')+'<datalist id="catChoices">'+[...new Set([...(state.menuCats||[]),...state.menu.map(p=>p.category)])].sort().map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist>'+
+    amountField('price','Price (₱)',p.price)+field('emoji','Icon',p.icon,'maxlength="12"')+tick('available','Available',p.available),'Save item',async()=>{
+    state.menu=await api('product',{...p,name:val('name'),price:number('price'),category:val('cat'),icon:val('emoji'),available:$('available').checked});
+    saveState();closeBox();filters();products();notice('Item saved.');
+  });
+}
+const saveState=()=>{const {prior,priorTime,checking,...rest}=state;store('state',rest)};
+async function manageCats(){
+  const data=await api('categoryList');state.menu=data.menu;state.menuCats=data.names;saveState();category='';filters();products();
+  dialog('Categories',btn('newCat','＋ Add category','primary full')+data.names.map(n=>'<article class="row"><div class="grow"><b>'+esc(n)+'</b><small>'+state.menu.filter(v=>v.category===n).length+' items</small></div>'+btn('renameCat','Rename','',n)+btn('removeCat','Delete','plain bad',n)+'</article>').join(''));
+}
+function catForm(name){dialog(name?'Rename category':'Add category',field('catName','Category name',name,'required maxlength="50"'),'Save',()=>changeCat(name?'rename':'add',name,val('catName')))}
+async function changeCat(op,name,target){await api('changeCategory',{op,name,target,items:state.menu.filter(v=>v.category===name).map(p=>[p.id,p.version])});await manageCats()}
+
+/* ---------- Thu chi ---------- */
+function ledger(){
+  nav++;show('<h1>Cash flow</h1><div class="row">'+btn('entry','＋ Income','grow','INCOME')+btn('entry','＋ Expense','primary grow','EXPENSE')+'</div><h2>Transaction history</h2><div id="results"></div>');
+  return view('ledger',()=>api('ledger'),a=>{$('results').innerHTML=a.map(v=>`<article class="bill ${v.status==='VOID'?'void':''}">
+    ${pair('<b>'+esc(v.category)+'</b>',(v.type==='INCOME'?'+':'−')+money(v.amount),v.type==='INCOME'?'good':'bad')}<p>${esc(v.note)}</p>
+    <div class="row"><small class="grow">${vn(v.day)} · ${v.time} · ${esc(v.method)}</small>${v.status==='VOID'?'Voided':v.order&&v.type==='INCOME'?'Surcharge':v.type==='REFUND'?'Refund':btn('void','Void entry','plain bad',v.id)}</div></article>`).join('')||empty('No transactions.')},'results');
+}
+function entry(type){
+  const id=uuid();
+  dialog(type==='INCOME'?'Income':'Expense',field('date','Business day',state.today,'type="date" readonly')+select('cat','Category',state.categories[type])+
+    amountField('amount','Amount (₱)')+field('desc','Description','','maxlength="300" required')+select('via','Method',methods),'Record',async()=>{
+    await api('entry',{id,type,day:val('date'),category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via')});
+    delete cache.ledger;forgetReports();closeBox();ledger();
+  });
+}
+
+/* ---------- Báo cáo ---------- */
+const periods={day:'Day',month:'Month',quarter:'Quarter',year:'Year'};
+function drawReport(){
+  nav++;
+  if(!$('reportBody'))show('<h1>Reports</h1><div class="segment" id="periods"></div><div id="reportBody"></div>');
+  $('periods').innerHTML=Object.entries(periods).map(([k,v])=>btn('period',v,period===k?'active':'',k)).join('');
+  report=null;const key=period;
+  return view('report.'+key,()=>api('report',{period:key}),reportHTML,'reportBody');
+}
+function reportHTML(r){
+  report=r;const max=Math.max(Math.abs(r.income),r.expense,1),n=queue().length;
+  const title=period==='day'?vn(r.label):period==='quarter'?r.label.replace(/(\d+) Q(\d)/,'Quarter $2 / $1'):period==='month'?r.label.split('-').reverse().join('/'):r.label;
+  $('reportBody').innerHTML=(n?'<article class="bad"><b>Not including '+n+' order(s) waiting to save.</b></article>':'')+'<h2>'+title+'</h2><div class="metrics"><article class="lead"><small>Total sales</small><strong>'+money(r.sales)+'</strong></article>'+
+    [['Total income',money(r.income)],['Expenses',money(r.expense)],['Net cash flow',money(r.net)],['Paid receipts',r.count],['Unpaid this period',money(r.unpaid)],['Total outstanding',money(r.allUnpaid)]].map(([a,b])=>'<article><small>'+a+'</small><strong>'+b+'</strong></article>').join('')+
+    '</div><article>'+[['Total income',r.income],['Expenses',r.expense]].map(([a,b],i)=>pair(a,money(b))+'<div class="meter"><i style="width:'+Math.abs(b)/max*100+'%;background:'+(i||b<0?'var(--deep)':'var(--brand)')+'"></i></div>').join('')+
+    '</article><article>'+[['Gross POS sales',r.gross],['POS surcharges',r.extra],['Outside POS sales',r.outside],['Other income',r.other-r.extra-r.outside],['Refund',r.refund],['Cash sales',r.cash],['Transfer sales',r.bank]].map(([a,b])=>pair(a,money(b))).join('')+
+    '</article><div class="row">'+sheetLink()+btn('csv','Export CSV','primary grow')+'</div>';
+}
+async function csv(){
+  if(!report)throw Error('Wait for the report to load.');
+  const rows=[['Day','Time','Type','Details','Method','Amount (PHP)','Notes','Reference ID'],...report.rows];
+  const text='\uFEFF'+rows.map(row=>row.map(v=>{const safe=typeof v==='string'&&/^[\s\x00-\x1f]*[=+@\-]/.test(v)?"'"+v:v;return '"'+String(safe).replace(/"/g,'""')+'"'}).join(',')).join('\r\n');
+  const name='OTR-'+report.label+'.csv',file=new File([text],name,{type:'text/csv'});
+  if(ios&&navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){if(e.name!=='AbortError')throw e}return}
+  const link=document.createElement('a');link.download=name;link.href=URL.createObjectURL(file);document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+
+/* ---------- Cài đặt ---------- */
+function settings(){
+  const c=state.settings;
+  dialog('Settings',field('name','Store name',c.name,'maxlength="60" required')+field('logo','Logo (URL HTTPS)',c.logo,'type="url" maxlength="400"')+field('address','Address',c.address,'maxlength="160"')+field('phone','Phone',c.phone,'maxlength="30"')+
+    field('footer','Receipt footer',c.footer,'maxlength="160" required')+select('width','Paper width (mm)',['58','80'],c.width),'Save settings',async()=>{
+      state.settings=await api('settings',Object.fromEntries(['name','logo','address','phone','footer','width'].map(k=>[k,val(k)])));
+      saveState();$('shop').textContent=state.settings.name;closeBox();notice('Settings saved.');
+    });
+  $('content').insertAdjacentHTML('beforeend','<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
+}
+function newPin(){
+  const attrs='type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required';
+  dialog('Change PIN',field('old','Current PIN','',attrs)+field('next','New PIN (6 digits)','',attrs)+field('again','Confirm new PIN','',attrs),'Change and lock',async()=>{
+    if(val('next')!==val('again'))throw Error('PINs do not match.');
+    await rpc('changePin',auth.token,val('old'),val('next'));lockLocal('PIN changed.');
+  });
+}
+
+/* ---------- Thao tác ---------- */
+const jobOf=key=>queue().find(j=>j.data.key===key);
+const actions={
+  key:press,tab:v=>go(+v),close:closeBox,settings,closing,pin:newPin,hide:async()=>{try{await rpc('logout',auth.token)}catch(e){if(!expired(e)&&!e.network)throw e}lockLocal()},
+  newOrder:async()=>{if(attempt)return go(0,true);if((cart.version||cart.items.length)&&!await ask('Discard changes and start a new order?','Discard'))return;cart=blank();persist();go(0,true)},
+  resume:()=>go(0,true),chooseOrder:()=>go(1),priorOrders:()=>go(1,false,true),
+  reload:()=>tab===1?loadOrders(pageNo):tab===3?void ledger():void drawReport(),
+  category:v=>{category=v;filters();products(true)},add,cup:editCup,cupOf:id=>editCup(lineOf(id)),minusOf:id=>lineQty(lineOf(id),-1),lineMinus:i=>lineQty(i,-1),linePlus:i=>lineQty(i,1),
+  cart:()=>$('cart').classList.add('open'),back:()=>$('cart').classList.remove('open'),
+  type:v=>{cart.type=v;persist();drawCart()},
+  clear:async()=>{if(await ask('Clear cart? Saved orders remain in Receipts.','Clear',true)){cart=blank();persist();$('cart').classList.remove('open');products();drawCart()}},
+  refresh:async()=>{
+    state.menu=await api('menu');saveState();
+    if(await ask('Apply new prices and remove hidden items?','Apply')){cart.items=cart.items.flatMap(v=>{const p=state.menu.find(p=>p.id===v.id&&p.available);return p?[{...v,price:p.price,name:p.name}]:[]});persist()}
+    filters();products();drawCart();
+  },
+  save:()=>submitOrder('save'),pay:()=>submitOrder('pay'),retry:()=>submitOrder(),checkout:()=>checkout(),method:checkout,denom:v=>{$('received').value=v;calc()},
+  propose:async()=>{
+    if(cart.discount<0||cart.discount>sub())throw Error('Review discount.');
+    cart.revisionKey=cart.revisionKey||uuid();persist();
+    const o=await api('propose',{...cart,total:php(sub()-cart.discount),key:cart.revisionKey});
+    cart=blank();persist();delete cache.orders;go(1);if(o.pending)await settlement(o.pending);
+  },
+  orderPage:p=>{loadOrders(+p);window.scrollTo(0,0)},reopen,settlement,view:async id=>showReceipt(await api('detail',{id})),print:()=>window.print(),
+  refund:id=>reason('refund',id),void:id=>reason('void',id),
+  cancel:async id=>{
+    if(attempt?.data.id===id)return notice('Check the pending transaction first.');
+    if(!await ask('Cancel unpaid order?','Cancel order',true))return;
+    await api('cancel',orders.find(v=>v.id===id));if(cart.id===id){cart=blank();persist()}cache={};loadOrders(pageNo);
+  },
+  deleteInvoice:async id=>{
+    if(attempt?.data.id===id)return notice('Check the pending transaction first.');
+    const o=orders.find(v=>v.id===id);if(!await ask('Permanently delete receipt #'+o.no+' and related records from Google Sheets?','Delete',true))return;
+    await api('deleteInvoice',{id,version:o.version});if(cart.id===id){cart=blank();persist()}cache={};loadOrders(pageNo);
+  },
+  edit,manageCats,newCat:()=>catForm(''),renameCat:catForm,
+  removeCat:async name=>{const n=state.menu.filter(v=>v.category===name).length;if(await ask('Delete category '+name+' and '+n+' items from the menu?','Delete',true))await changeCat('remove',name,'')},
+  entry,period:v=>{period=v;drawReport()},csv,
+  showQueue,sendNow:async()=>{tries=0;await flush();if(state)showQueue()},
+  dropJob:async key=>{const j=jobOf(key);if(j&&await ask((j.action==='pay'?'This order was already paid by the customer. ':'')+'Discard order '+money(j.data.total)+'?','Discard',true)){patchJob(key,null);syncPill();showQueue()}},
+  fixJob:async key=>{
+    const j=jobOf(key);if(!j)return;
+    if(attempt)return notice('Check the pending transaction in the cart first.');
+    if(cart.items.length&&!await ask('Replace the current cart with this order?','Replace'))return;
+    const {id,items,type,discount,table,note}=j.data;cart={id,items,type,discount,table,note};persist();patchJob(key,null);syncPill();go(0,true);
+  },
+  install:installApp
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>actions[b.dataset.act](b.dataset.val),b)});
+document.addEventListener('keydown',e=>{if(!$('lock').hidden&&!$('modal').open&&!busy){if(/^\d$/.test(e.key))run(()=>press(e.key));else if(e.key==='Backspace')press('del')}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkExpiry();if(state){flush();priorBanner()}navigator.serviceWorker?.getRegistration().then(r=>r?.update()).catch(()=>{})});
+addEventListener('online',()=>{offline=false;tries=0;syncPill();flush()});
+addEventListener('offline',()=>{offline=true;syncPill()});
+$('modal').oncancel=e=>{e.preventDefault();if(!busy)closeBox()};
+// Nút Back của Android: đóng lớp đang mở, rồi về màn chính, sau đó mới thoát.
+addEventListener('popstate',()=>{
+  if(!state)return;
+  const layer=busy||$('modal').open||$('cart')?.classList.contains('open');
+  if(!busy){if($('modal').open)closeBox();else if($('cart')?.classList.contains('open'))$('cart').classList.remove('open');else if(tab||selling)go(0)}
+  if(layer)history.pushState({otr:1},'');
+});
+
+/* ---------- Cài app và cập nhật ---------- */
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let prompt=null;
+const canInstall=()=>!installed&&(prompt||ios);
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt=e;$('install').hidden=installed});
+addEventListener('appinstalled',()=>{prompt=null;$('install').hidden=true});
+async function installApp(){
+  if(prompt){const p=prompt;prompt=null;p.prompt();await p.userChoice;return}
+  dialog('Install on iPhone or iPad','<ol><li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b>.</li><li>Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</li></ol>'+btn('close','Got it','primary full'));
+}
+if('serviceWorker' in navigator){
+  const had=!!navigator.serviceWorker.controller;let reloading=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!reloading){reloading=true;location.reload()}});
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    const offer=()=>{if(reg.waiting&&navigator.serviceWorker.controller)notice('A new version is ready.',{text:'Update',run:()=>{if(!busy)reg.waiting?.postMessage('update')}})};
+    offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed')offer()})});
+  }).catch(()=>{});
+}
+navigator.storage?.persist?.().catch(()=>{});
+
+/* ---------- Khởi động ---------- */
+$('settings').innerHTML=icon(5);$('settings').dataset.act='settings';$('logout').dataset.act='closing';$('sync').dataset.act='showQueue';$('install').dataset.act='install';
+$('install').hidden=!canInstall();
+$('keys').innerHTML=[1,2,3,4,5,6,7,8,9,null,0,'del'].map(n=>n===null?'<span></span>':btn('key',n==='del'?'Delete':n,'',n)).join('');
+dots();lockHint();
+{
+  const saved=load('state');
+  if(auth&&saved&&Date.now()+auth.offset<auth.expires)start(saved,true);
+  else{if(auth){auth=null;store('auth',null)}if(!API_URL)$('pinError').textContent='The app is not connected to the register yet.'}
+}
