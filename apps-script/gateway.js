@@ -1,4 +1,4 @@
-// ===== Cổng cho app OTR trên điện thoại. Dán vào cuối tệp, không sửa gì ở phần trên. =====
+// ===== Cổng cho app OTR trên điện thoại. Nằm trong tệp app-gateway.gs riêng, không sửa gì ở Mã.gs. =====
 // Bản web cũ (doGet) vẫn chạy như trước. App chỉ gọi được 5 hàm dưới đây, vẫn phải có PIN.
 const REMOTE={
   openCounter:pin=>openCounter(pin),
