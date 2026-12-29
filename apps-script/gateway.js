@@ -6,11 +6,27 @@ function doGet(){
 }
 const REMOTE={
   openCounter:pin=>openCounter(pin),
-  api:(token,action,data)=>api(token,action,data),
+  api:(token,action,data)=>action==='report'&&data&&data.day?dayReport_(token,data):api(token,action,data),
   closeShift:(token,pin,expected)=>closeShift(token,pin,expected),
   changePin:(token,oldPin,newPin)=>changePin(token,oldPin,newPin),
   logout:token=>logout(token)
 };
+// Báo cáo của một ngày đã qua, chỉ đọc. Dùng lại report_ của Mã.gs, chỉ thay ngày trong lần gọi này.
+function dayReport_(token,x){
+  check_(x.period==='day');date_(x.day);
+  const today=saleDay_;
+  saleDay_=db=>{check_(x.day<=today(db),'There is no report for this day yet.');return x.day};
+  const r=api(token,'report',{period:'day'});
+  r.balances=savedBalances_(SpreadsheetApp.openById(props_().getProperty('db')),x.day);
+  return r;
+}
+// balances_ tạo dòng mới khi thiếu, nên ngày cũ đọc thẳng từ bảng, không ghi gì.
+function savedBalances_(db,day){
+  const s=sheet_(db,'Daily_Reports'),n=s.getLastRow()-1;
+  if(n<1||s.getRange('I1').getValue()!==BALANCE_HEAD[0])return null;
+  const i=s.getRange(2,1,n,1).getValues().findIndex(r=>r[0] instanceof Date&&fmt_(r[0])===day);
+  return i<0?null:s.getRange(i+2,9,1,10).getValues()[0].map(v=>typeof v==='number'?v:null);
+}
 function reply_(v){return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON)}
 function doPost(e){
   try{
