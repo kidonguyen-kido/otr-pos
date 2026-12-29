@@ -581,7 +581,13 @@ function drawReport(){
   if(!$('reportBody'))show('<h1>Reports</h1><div class="segment" id="periods"></div><div id="reportBody"></div>');
   $('periods').innerHTML=Object.entries(periods).map(([k,v])=>btn('period',v,period===k?'active':'',k)).join('');
   report=null;const key=period;
-  return view('report.'+key,()=>api('report',{period:key}),reportHTML,'reportBody');
+  return view('report.'+key,()=>loadReport(key),reportHTML,'reportBody');
+}
+// Số dư tải riêng: nếu phần này lỗi thì báo cáo vẫn hiện bình thường.
+async function loadReport(key){
+  if(key!=='day')return api('report',{period:key});
+  const [r,b]=await Promise.all([api('report',{period:key}),api('balances').catch(e=>{if(expired(e))throw e;return null})]);
+  return {...r,balances:b&&b.day===r.label?b.values:null};
 }
 function reportHTML(r){
   report=r;const max=Math.max(Math.abs(r.income),r.expense,1),n=queue().length;
@@ -590,7 +596,25 @@ function reportHTML(r){
     [['Total income',money(r.income)],['Expenses',money(r.expense)],['Net cash flow',money(r.net)],['Paid receipts',r.count],['Unpaid this period',money(r.unpaid)],['Total outstanding',money(r.allUnpaid)]].map(([a,b])=>'<article><small>'+a+'</small><strong>'+b+'</strong></article>').join('')+
     '</div><article>'+[['Total income',r.income],['Expenses',r.expense]].map(([a,b],i)=>pair(a,money(b))+'<div class="meter"><i style="width:'+Math.abs(b)/max*100+'%;background:'+(i||b<0?'var(--deep)':'var(--brand)')+'"></i></div>').join('')+
     '</article><article>'+[['Gross POS sales',r.gross],['POS surcharges',r.extra],['Outside POS sales',r.outside],['Other income',r.other-r.extra-r.outside],['Refund',r.refund],['Cash sales',r.cash],['Transfer sales',r.bank]].map(([a,b])=>pair(a,money(b))).join('')+
-    '</article><div class="row">'+sheetLink()+btn('csv','Export CSV','primary grow')+'</div>';
+    '</article>'+balancePanel(r)+'<div class="row">'+sheetLink()+btn('csv','Export CSV','primary grow')+'</div>';
+}
+function balancePanel(r){
+  if(period!=='day')return '';
+  if(!r.balances)return '<h2>Cash count</h2><article><small>Balances could not be loaded. Reopen Reports to try again.</small></article>';
+  const a=r.balances,show=v=>v===null?'—':money(v);
+  return '<h2>Cash count</h2><small>Each amount can be saved only once. Difference = actual closing − expected.</small>'+methods.map((name,k)=>{
+    const entry=(i,label)=>a[i]===null?'<div class="row"><span class="grow">'+label+'</span>'+btn('enterBalance','Enter amount','',i)+'</div>':pair(label,money(a[i]));
+    return '<article><h3>'+name+'</h3>'+entry(k,'Opening balance')+pair('Income − expenses this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+entry(k+2,'Actual closing')+pair('Difference',(a[k+8]>0?'+':'')+show(a[k+8]))+'</article>';
+  }).join('');
+}
+function enterBalance(v){
+  const index=Number(v),day=report.label,label=['Opening cash','Opening bank balance','Closing cash','Closing bank balance'][index];
+  dialog(label,amountField('saldo','Amount (₱) · '+vn(day))+'<p>You cannot change this after saving.</p>','Check and save',async()=>{
+    const amount=number('saldo');
+    if(!Number.isFinite(amount)||amount<0||amount>=1e12)throw Error('Enter an amount of 0 or more, with up to 2 decimals.');
+    if(!await ask(label+' · '+vn(day)+'\n'+money(amount)+'\nSave once and lock this amount?','Save'))return;
+    await api('balance',{day,index,amount});forgetReports();closeBox();drawReport();
+  });
 }
 async function csv(){
   if(!report)throw Error('Wait for the report to load.');
@@ -733,7 +757,7 @@ const actions={
   },
   edit,manageCats,newCat:()=>catForm(''),renameCat:catForm,
   removeCat:async name=>{const n=state.menu.filter(v=>v.category===name).length;if(await ask('Delete category '+name+' and '+n+' items from the menu?','Delete',true))await changeCat('remove',name,'')},
-  entry,period:v=>{period=v;drawReport()},csv,
+  entry,period:v=>{period=v;drawReport()},enterBalance,csv,
   showQueue,sendNow:async()=>{tries=0;await flush();if(state)showQueue()},
   dropJob:async key=>{const j=jobOf(key);if(j&&await ask((j.action==='pay'?'This order was already paid by the customer. ':'')+'Discard order '+money(j.data.total)+'?','Discard',true)){patchJob(key,null);syncPill();showQueue()}},
   fixJob:async key=>{
