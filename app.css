@@ -172,10 +172,20 @@ header::after{left:0;right:0;background:var(--fill)}
 
 /* Giao diện tối (theme.js đặt data-theme) */
 html[data-theme=dark]{color-scheme:dark;--brand:#a4c1ff;--bg:#0a142d;--card:#132044;--ink:#eef3ff;--muted:#a7b6d8;--line:#28396b;--soft:#1e2e5e;--good:#86d3a5;--bad:#ff9d8f;--shadow:none;--shine:#ffffff14}
-html[data-theme=dark] :is(#lock,header,.primary,#filters .active,.segment .active,.product em,.wine em,.metrics .lead,.chips input:checked+span){background:var(--fill);border-color:var(--fill);color:#fff8ea}
+html[data-theme=dark] :is(#lock,header,.primary,.pill,.product em,.wine em,.metrics .lead,.chips input:checked+span){background:var(--fill);border-color:var(--fill);color:#fff8ea}
 html[data-theme=dark] header button{color:var(--cream)}
 html[data-theme=dark] #toast{background:#f7eadd;color:#241512}html[data-theme=dark] #toast button{border-color:#0004}
 html[data-theme=dark] .badge.good{background:#1f3d2d;color:#a9e6c1}html[data-theme=dark] .badge.bad{background:#4d211c;color:#ffc1b7}
 html[data-theme=dark] .done circle{fill:#1f3d2d}html[data-theme=dark] .paper{border-radius:6px;color-scheme:light}
 @media(prefers-reduced-motion:reduce){.letters g,.unlock:has(#dots.wait) .letters g,#progress,.sk::after,.today .hush.wait i{animation:none!important}}
 @media print{html[data-theme=dark]{color-scheme:light}}
+
+/* ---------- Trượt liền mạch ---------- */
+main.in>*,main .sale>section{animation:fromR .34s var(--out) both}
+main[data-dir=back].in>*,main[data-dir=back] .sale>section{animation-name:fromL}
+@keyframes fromR{from{opacity:0;transform:translateX(38px)}}@keyframes fromL{from{opacity:0;transform:translateX(-38px)}}
+.segment,#filters{position:relative}
+.pill{position:absolute;z-index:0;background:var(--fill);border-radius:12px;pointer-events:none}#filters .pill{border-radius:99px}
+.segment button,#filters button{position:relative;z-index:1;transition:transform .16s var(--ease),color .2s,opacity .16s}
+#filters button:not(.active){background:none}
+#filters:has(.pill) .active,.segment:has(.pill) .active{background:none;border-color:transparent;color:#fff8ea}
