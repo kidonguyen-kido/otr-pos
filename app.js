@@ -33,7 +33,7 @@ const pair=(a,b,cls='')=>`<div class="pair ${cls}"><span>${a}</span><b>${b}</b><
 const empty=t=>'<p class="empty">'+t+'</p>';
 const search=label=>`<div class="search">${icon(6)}<input id="search" type="search" placeholder="${label}" aria-label="${label}" autocomplete="off"></div>`;
 const sheetLink=()=>`<a class="button" href="${esc(state.url)}" target="_blank" rel="noopener">Open Google Sheets ↗</a>`;
-const skeleton=n=>'<div class="sk"></div>'.repeat(n);
+const skeleton=n=>'<div class="sk"><i></i><i></i><i></i><i></i></div>'.repeat(n);
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 
 /* ---------- Lưu trên máy ---------- */
@@ -133,7 +133,7 @@ function dots(){$('dots').innerHTML=Array.from({length:6},(_,i)=>'<i class="'+(i
 function lockHint(){const n=queue().length;$('lockHint').textContent=n?n+(n>1?' orders are':' order is')+' waiting to send. Unlock to continue.':'Enter your six-digit PIN'}
 function lockLocal(message=''){
   clearTimeout(expire);clearTimeout(retryTimer);nav++;closeBox();if($('confirm').open)$('confirm').close();
-  auth=null;store('auth',null);state=null;report=null;cache={};orders=[];selling=false;pin='';
+  auth=null;store('auth',null);state=null;report=null;cache={};orders=[];todayOrders=null;peek='';selling=false;pin='';
   $('page').innerHTML=$('printer').innerHTML='';$('pinError').textContent=message;
   dots();lockHint();$('lock').classList.remove('leaving');$('lock').hidden=false;$('shell').hidden=true;$('toast').hidden=true;
 }
@@ -158,7 +158,7 @@ function start(data,cached){
   const saved=load(draftKey);cart=saved?.cart||blank();attempt=saved?.attempt||null;
   $('shop').textContent=state.settings.name;$('shell').hidden=false;
   if(cached)$('lock').hidden=true;
-  else{$('lock').classList.add('leaving');setTimeout(()=>{if(state)$('lock').hidden=true},360)}
+  else{$('lock').classList.add('leaving');setTimeout(()=>{if(state)$('lock').hidden=true},500)}
   clearTimeout(expire);expire=setTimeout(checkExpiry,Math.max(0,auth.expires-Date.now()-auth.offset));
   syncPill();go(0);
   if(cached)refreshState();else warm();
@@ -177,7 +177,7 @@ async function refreshState(){
 }
 async function warm(){
   const active=state;
-  try{const v=await api('orderPage',{prior:false,q:'',day:'',page:0});if(state===active){cache.orders=stamp(v);notePrior(v.prior);state.today=v.today}}
+  try{const v=await api('orderPage',{prior:false,q:'',day:'',page:0});if(state===active){cache.orders=stamp(v);notePrior(v.prior);state.today=v.today;today()}}
   catch(e){if(state===active&&expired(e))fail(e)}
 }
 function checkExpiry(){if(auth&&Date.now()+auth.offset>=auth.expires){if(busy)expire=setTimeout(checkExpiry,250);else lockLocal('Session ended. Please enter the PIN again.')}}
@@ -252,7 +252,7 @@ function showQueue(){
 /* ---------- Điều hướng ---------- */
 function show(html){$('page').innerHTML=html;$('page').classList.remove('in');void $('page').offsetWidth;$('page').classList.add('in')}
 function go(i,editing=false,prior=false){
-  nav++;closeBox();tab=i;selling=i===0&&editing;category='';window.scrollTo(0,0);
+  nav++;peek='';closeBox();tab=i;selling=i===0&&editing;category='';window.scrollTo(0,0);
   if(!$('tabs').children.length)$('tabs').innerHTML=labels.map((l,j)=>btn('tab',icon(j)+l,'',j)).join('');
   $('tabs').style.setProperty('--i',i);
   [...$('tabs').children].forEach((b,j)=>{b.classList.toggle('active',i===j);if(i===j)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
@@ -273,8 +273,8 @@ function go(i,editing=false,prior=false){
 function home(){
   const n=cart.items.reduce((s,v)=>s+v.qty,0);
   show('<h1>Sales</h1><div class="launch">'+btn('newOrder',icon(8)+'New order','primary')+btn('chooseOrder',icon(9)+'Edit order')+'</div><div class="lines">'+
-    (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div>');
-  priorBanner();
+    (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div><div id="today"></div>');
+  priorBanner();today();
 }
 function notePrior(p){if(state&&p){state.prior=p;state.priorTime=Date.now();priorBanner()}}
 function priorBanner(){
@@ -609,7 +609,7 @@ function settings(){
       state.settings=await api('settings',Object.fromEntries(['name','logo','address','phone','footer','width'].map(k=>[k,val(k)])));
       saveState();$('shop').textContent=state.settings.name;closeBox();notice('Settings saved.');
     });
-  $('content').insertAdjacentHTML('beforeend','<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
+  $('content').insertAdjacentHTML('beforeend',themeRow()+'<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
 }
 function newPin(){
   const attrs='type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required';
@@ -618,6 +618,83 @@ function newPin(){
     await rpc('changePin',auth.token,val('old'),val('next'));lockLocal('PIN changed.');
   });
 }
+
+/* ---------- Hôm nay ---------- */
+// Dùng lại danh sách hóa đơn đã tải sẵn. Doanh thu được che, chỉ hỏi máy chủ khi có người chạm vào.
+let todayOrders=null,peek='';
+function today(){
+  const box=$('today');if(!box||!state)return;
+  todayOrders=cache.orders||todayOrders;const r=todayOrders;
+  if(!r||r.day!==state.today){box.innerHTML='';return}
+  const n=r.pages>1?r.list.length*(r.pages-1)+'+':r.list.length;
+  box.innerHTML=`<section class="today"><h2>Today</h2><div class="two"><article><small>Orders</small><strong>${n}</strong></article>${btn('peek','<small>Sales</small><strong>'+(peek&&peek!=='wait'?peek:'<span class="hush '+(peek?'wait':'')+'"><i></i><i></i><i></i><i></i></span>')+'</strong>')}</div>${r.list.length?'<ul>'+r.list.slice(0,3).map(o=>`<li><span><b>#${esc(o.no)}</b><small>${esc(o.time)} · ${esc(o.type)}${o.status==='PAID'?'':' · '+statuses[o.status]}</small></span><b>${money(o.total)}</b></li>`).join('')+'</ul>':''}</section>`;
+  box.querySelector('[data-act=peek]').setAttribute('aria-label',peek&&peek!=='wait'?'Sales '+peek+'. Tap to hide':'Sales. Tap to show');
+}
+function showSales(){
+  if(peek){if(peek!=='wait'){peek='';today()}return}
+  const active=state,id=nav;peek='wait';today();
+  // Không trả promise về run(): màn hình bán hàng không bị khóa trong lúc chờ.
+  (cache['report.day']?Promise.resolve(cache['report.day']):api('report',{period:'day'})).then(r=>{if(state!==active)return;cache['report.day']=r;if(id===nav)peek=money(r.sales)})
+    .catch(e=>{if(state!==active)return;if(id===nav)peek='';if(expired(e))fail(e);else notice(plain(e))}).finally(()=>{if(state===active)today()});
+}
+
+/* ---------- Vuốt: bỏ món khỏi giỏ, kéo xuống để đóng ---------- */
+let drag=null,swiped=-1e9;
+const sheetCart=matchMedia('(max-width:739px),(max-height:559px)'),sheetBox=matchMedia('(max-width:600px)');
+document.addEventListener('pointerdown',e=>{
+  if(drag||busy||!e.isPrimary||e.button)return;
+  const t=e.target,item=t.closest('#cart .item');let el=null,kind='item';
+  if(item&&!attempt&&!t.closest('.step'))el=item;
+  else if(!t.closest('button,input,select,a')){
+    kind='sheet';
+    if(sheetCart.matches&&(t.closest('#cart>.row:first-child')||t.id==='cart')&&$('cart').classList.contains('open'))el=$('cart');
+    else if(sheetBox.matches&&(t.closest('#content>.row:first-child')||t.id==='modal')&&$('modal').open)el=$('modal');
+    if(el&&e.clientY-el.getBoundingClientRect().top>80)el=null;
+    if(el&&e.clientY<el.getBoundingClientRect().top)el=null;
+  }
+  if(el)drag={el,kind,id:e.pointerId,x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,live:false};
+});
+document.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  const {el,kind}=drag,dx=e.clientX-drag.x,dy=e.clientY-drag.y,item=kind==='item';
+  if(!drag.live){
+    if(!(item?dx<-8&&-dx>Math.abs(dy):dy>6&&dy>Math.abs(dx)))return;
+    drag.live=true;try{el.setPointerCapture(e.pointerId)}catch{}el.classList.add('drag');if(item)el.classList.add('swipes');
+  }
+  drag.d=item?Math.min(0,dx):Math.max(0,dy);el.style.transform=item?`translateX(${drag.d}px)`:`translateY(${drag.d}px)`;
+});
+function endDrag(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  const {el,kind,d,t,live}=drag;drag=null;if(!live)return;
+  swiped=e.timeStamp;el.classList.remove('drag');
+  const far=Math.abs(d),gone=e.type==='pointerup'&&!busy&&el.isConnected&&(far>95||far>30&&far/(e.timeStamp-t)>.6);
+  if(kind==='item'){
+    if(!gone){el.style.transform='';return}
+    const owner=cart,v=cart.items[[...el.parentNode.children].indexOf(el)];if(!v||attempt){el.style.transform='';return}
+    el.style.transform='translateX(calc(-100% - 40px))';setTimeout(()=>dropLine(owner,v,el.offsetHeight),180);
+  }else if(!gone){el.style.transform='';el.animate([{transform:`translateY(${d}px)`},{transform:'none'}],{duration:240,easing:'cubic-bezier(.22,1,.36,1)'})}
+  else if(el.id==='cart'){void el.offsetWidth;el.style.transform='';el.classList.remove('open')}
+  else{const done=()=>{el.style.transform='';if(!busy)closeBox()};el.animate([{transform:`translateY(${d}px)`},{transform:'translateY(100%)'}],{duration:180,easing:'ease-in'}).onfinish=done}
+}
+document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
+// Nhả tay sau khi vuốt không được tính là một lần chạm.
+document.addEventListener('click',e=>{if(e.timeStamp-swiped<60){e.stopPropagation();e.preventDefault()}},true);
+function dropLine(owner,v,h){
+  const i=cart.items.indexOf(v);if(cart!==owner||attempt||busy||i<0){if(selling)drawCart();return}
+  cart.items.splice(i,1);changed();
+  [...$('cart').querySelectorAll('.item')].slice(i).forEach(el=>el.animate([{transform:`translateY(${h}px)`},{transform:'none'}],{duration:240,easing:'cubic-bezier(.22,1,.36,1)'}));
+  notice('Removed '+v.name,{text:'Undo',run:()=>{
+    $('toast').hidden=true;if(cart!==owner||attempt||busy||!selling)return;
+    const same=cart.items.find(k=>k.id===v.id&&(k.pref||'')===(v.pref||''));
+    if(same)same.qty=Math.min(999,same.qty+v.qty);else cart.items.splice(i,0,v);changed();
+  }});
+  clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000);
+}
+
+/* ---------- Giao diện sáng, tối ---------- */
+const themes={auto:'Auto',light:'Light',dark:'Dark'};
+const themeRow=()=>'<div id="themeRow"><label>Appearance</label><div class="segment">'+Object.entries(themes).map(([k,v])=>btn('theme',v,themeChoice()===k?'active':'',k)).join('')+'</div></div>';
+function setTheme(v){store('theme',v);applyTheme();if($('themeRow'))$('themeRow').outerHTML=themeRow()}
 
 /* ---------- Thao tác ---------- */
 const jobOf=key=>queue().find(j=>j.data.key===key);
@@ -665,7 +742,7 @@ const actions={
     if(cart.items.length&&!await ask('Replace the current cart with this order?','Replace'))return;
     const {id,items,type,discount,table,note}=j.data;cart={id,items,type,discount,table,note};persist();patchJob(key,null);syncPill();go(0,true);
   },
-  install:installApp
+  peek:showSales,theme:setTheme,install:installApp
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>actions[b.dataset.act](b.dataset.val),b)});
 document.addEventListener('keydown',e=>{if(!$('lock').hidden&&!$('modal').open&&!busy){if(/^\d$/.test(e.key))run(()=>press(e.key));else if(e.key==='Backspace')press('del')}});
