@@ -865,6 +865,9 @@ if('serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!reloading){reloading=true;location.reload()}});
   navigator.serviceWorker.register('sw.js').then(reg=>{
     const offer=()=>{if(reg.waiting&&navigator.serviceWorker.controller)notice('A new version is ready.',{text:'Update',run:()=>{if(!busy)reg.waiting?.postMessage('update')}})};
+    // Lỡ thông báo thì nhắc lại: khi mở lại app, và mỗi 10 phút với máy để mở cả ngày. Không chen ngang lúc đang thu tiền.
+    const remind=()=>{if(document.hidden||busy||$('modal').open||$('confirm').open||!$('toast').hidden)return;if(reg.waiting)offer();else reg.update().catch(()=>{})};
+    document.addEventListener('visibilitychange',()=>setTimeout(remind,1500));setInterval(remind,600000);
     offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed')offer()})});
   }).catch(()=>{});
 }
