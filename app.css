@@ -97,7 +97,7 @@ dialog{border:0;padding:8px 20px 22px;color:var(--ink);background:var(--card);wi
 dialog::backdrop{background:#0c1f4273;animation:fade .2s}dialog[open]{animation:zoom .26s var(--ease)}body:has(dialog[open]){overflow:hidden}
 .small{padding-top:20px}.close{font-size:28px;width:46px;padding:0}dialog form>.primary,dialog .full{margin-top:14px}
 @media(max-width:600px){dialog{width:100%;max-width:100%;margin:auto 0 0;border-radius:26px 26px 0 0;padding-bottom:calc(20px + var(--safe))}dialog[open]{animation:sheet .34s var(--ease)}}
-#toast{position:fixed;z-index:40;top:calc(12px + var(--top));left:50%;width:max-content;max-width:92vw;transform:translateX(-50%);background:var(--ink);color:#fff8ea;border-radius:16px;padding:12px 18px;animation:drop .3s var(--ease);box-shadow:var(--shadow)}#toast button{margin-left:10px;min-height:44px;background:none;border-color:#fff8ea66;color:inherit}
+#toast{position:fixed;z-index:40;top:calc(12px + var(--top));left:50%;width:max-content;max-width:92vw;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--fill);color:#fff8ea;border-radius:24px;padding:10px 18px 10px 11px;animation:drop .3s var(--ease);box-shadow:0 0 0 1.5px #fff8ea59,0 8px 22px #0003}#toast button{flex:none;margin:-4px -8px -4px 2px;min-height:44px;background:none;border-color:#fff8ea66;color:inherit}
 .working{position:relative;color:transparent!important}.working::after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;border:3px solid #fff8ea;border-right-color:transparent;animation:spin .7s linear infinite}button.working:not(.primary)::after{border-color:var(--brand);border-right-color:transparent}
 .done{display:grid;place-items:center;margin:2px 0 10px}.done svg{width:64px;height:64px}.done circle{fill:#e0eedf}.done path{fill:none;stroke:var(--good);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;animation:draw .5s .12s var(--ease) both}
 
@@ -167,7 +167,6 @@ header::after{left:0;right:0;background:var(--fill)}
 html[data-theme=dark]{color-scheme:dark;--brand:#a4c1ff;--bg:#0a142d;--card:#132044;--ink:#eef3ff;--muted:#a7b6d8;--line:#28396b;--soft:#1e2e5e;--good:#86d3a5;--bad:#ff9d8f;--shadow:none;--shine:#ffffff14}
 html[data-theme=dark] :is(#lock,header,.primary,.pill,.product em,.wine em,.metrics .lead,.chips input:checked+span){background:var(--fill);border-color:var(--fill);color:#fff8ea}
 html[data-theme=dark] header button{color:var(--cream)}
-html[data-theme=dark] #toast{background:#f7eadd;color:#241512}html[data-theme=dark] #toast button{border-color:#0004}
 html[data-theme=dark] .badge.good{background:#1f3d2d;color:#a9e6c1}html[data-theme=dark] .badge.bad{background:#4d211c;color:#ffc1b7}
 html[data-theme=dark] .done circle{fill:#1f3d2d}html[data-theme=dark] .paper{border-radius:6px;color-scheme:light}
 @media(prefers-reduced-motion:reduce){.letters g,.unlock:has(#dots.wait) .letters g,#progress,.sk::after,#today .hush.wait i{animation:none!important}}
@@ -226,3 +225,47 @@ html[data-theme=dark] .tick{border-color:#9dbcff;color:#9dbcff}
 @media(prefers-reduced-motion:reduce){.job.fresh,.job.made .tick svg,#today .hush.wait i{animation:none}}
 #making summary span{display:inline-block;margin-left:4px;transition:transform .2s}#making details[open] summary span{transform:rotate(90deg)}
 .was-entry{display:block;margin:2px 0 4px;overflow-wrap:anywhere}
+
+/* ---------- Làm đẹp lần 2 ---------- */
+/* Biểu đồ báo cáo */
+.graph{padding:16px}.graph h3{margin:0;font-size:18px}.graph .say{margin:4px 0 12px}.graph .say small{display:block}.graph .say b{font-size:20px}
+.plot{display:flex;align-items:flex-end;gap:2px;height:132px;border-bottom:1px solid var(--line);touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.plot button{flex:1;min-width:0;min-height:0;height:100%;padding:0;border:0;background:none;border-radius:0;display:flex;align-items:flex-end;justify-content:center}
+.plot i{display:block;width:100%;max-width:24px;border-radius:4px 4px 0 0;background:var(--brand);opacity:.42;transform-origin:bottom;animation:tall .6s var(--ease) both;animation-delay:calc(var(--n)*28ms)}.plot .on i{opacity:1}
+.graph.still :is(.plot,.split) i{animation:none}
+@keyframes tall{from{transform:scaleY(0)}}@keyframes side{from{transform:scaleX(0)}}
+.axis{display:flex;gap:2px;margin-top:4px;font-size:13px;color:var(--muted)}.axis span{flex:1;width:0;display:flex;justify-content:center;white-space:nowrap}
+.split{display:flex;gap:2px;height:16px;margin:18px 0 8px}.split i{min-width:4px;border-radius:4px;transform-origin:left;animation:side .7s var(--ease) both}
+.keys{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:15px}.keys span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px}
+.split .cash,.keys .cash::before{background:var(--brand)}.split .bank,.keys .bank::before{background:#c98350}
+/* Mỗi nhóm món một màu. Máy cũ chưa có color-mix thì giữ màu như trước. */
+@supports (background:color-mix(in srgb,red,blue)){
+.tile{background:color-mix(in srgb,var(--c) 34%,var(--card));border-color:color-mix(in srgb,var(--c) 75%,var(--line))}.tile .emoji{background:var(--c)}.tile.chosen{border-color:var(--brand)}
+#filters button[style]:not(.active){background:color-mix(in srgb,var(--c) 55%,var(--card));border-color:var(--c)}
+html[data-theme=dark] .tile{background:color-mix(in srgb,var(--c) 15%,var(--card));border-color:color-mix(in srgb,var(--c) 38%,var(--line))}html[data-theme=dark] .tile.chosen{border-color:var(--brand)}
+html[data-theme=dark] #filters button[style]:not(.active){background:color-mix(in srgb,var(--c) 24%,var(--card));border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
+}
+/* Nút tạo đơn có hình của quán. Mỗi lớp là một ảnh nền trượt, không phải vẽ lại. */
+.launch [data-act=newOrder]{position:relative;overflow:hidden;isolation:isolate;padding-bottom:58px}
+.art{position:absolute;inset:0;z-index:-1;pointer-events:none}
+.art::before{content:"";position:absolute;left:0;right:0;bottom:0;height:34px;background:#1b4797}
+.art i{position:absolute;bottom:9px;left:50%;width:58px;height:58px;margin-left:-86px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Cg transform='rotate(-14 30 30)'%3E%3Crect x='11' y='11' width='38' height='38' rx='9' fill='%238fb4ff' opacity='.75'/%3E%3Cpath d='M20 21h13' stroke='white' stroke-width='4' stroke-linecap='round' opacity='.85'/%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat;animation:bob 4.5s ease-in-out infinite}.art i:nth-child(2){margin-left:-30px;bottom:2px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Cg transform='rotate(11 30 30)'%3E%3Crect x='11' y='11' width='38' height='38' rx='9' fill='%23c5d8ff' opacity='.72'/%3E%3Cpath d='M20 21h13' stroke='white' stroke-width='4' stroke-linecap='round' opacity='.85'/%3E%3C/g%3E%3C/svg%3E");animation-duration:5.6s;animation-delay:-2s}.art i:nth-child(3){margin-left:28px;bottom:10px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Cg transform='rotate(20 30 30)'%3E%3Crect x='11' y='11' width='38' height='38' rx='9' fill='%238fb4ff' opacity='.6'/%3E%3Cpath d='M20 21h13' stroke='white' stroke-width='4' stroke-linecap='round' opacity='.85'/%3E%3C/g%3E%3C/svg%3E");animation-duration:6.4s;animation-delay:-3s}
+@keyframes bob{50%{transform:translateY(-7px) rotate(5deg)}}
+/* Tranh nhỏ khi màn hình trống */
+.empty:not(.oops)::before,.free:has(b)::before{content:"";display:block;height:128px;margin:0 auto 12px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 130'%3E%3Cstyle%3E@keyframes s{0%25{stroke-dashoffset:40;opacity:0}40%25{opacity:1}100%25{stroke-dashoffset:-40;opacity:0}}.s{stroke-dasharray:40;animation:s 3.2s infinite}.t{animation-delay:.7s}.u{animation-delay:1.4s}@keyframes b{50%25{transform:translateY(-4px)}}.i{animation:b 3s ease-in-out infinite}.j{animation-delay:-1.4s}@media(prefers-reduced-motion:reduce){*{animation:none!important}}%3C/style%3E%3Cellipse cx='80' cy='120' rx='52' ry='6' fill='%23cfdcf7'/%3E%3Cpath d='M44 30h72l-8 82a8 8 0 0 1-8 7H60a8 8 0 0 1-8-7z' fill='white' stroke='%232b64cd' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M50 66h60l-4.4 44a5 5 0 0 1-5 4H59.5a5 5 0 0 1-5-4z' fill='%23e8b45c'/%3E%3Cg class='i'%3E%3Crect x='56' y='50' width='26' height='26' rx='6' fill='%23cfdcf7' stroke='%232b64cd' stroke-width='4' transform='rotate(-12 69 63)'/%3E%3C/g%3E%3Cg class='i j'%3E%3Crect x='80' y='58' width='24' height='24' rx='6' fill='white' stroke='%232b64cd' stroke-width='4' transform='rotate(14 92 70)'/%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat}
+.empty{padding:22px 10px;grid-column:1/-1}.empty.oops{padding:34px 10px}
+/* Thông báo mọc từ viền đầu trang */
+#toast.drop{top:var(--drop);animation:none}
+#toast .mk{flex:none;width:26px;height:26px;border-radius:50%;background:#fff8ea;color:var(--fill);display:grid;place-items:center}
+#toast .mk svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;animation:mark .35s .12s var(--ease) both}@keyframes mark{from{stroke-dashoffset:24}}
+#toast .mk.go{background:none;border:3px solid #fff8ea55;border-top-color:#fff8ea;animation:spin .8s linear infinite}
+/* Kéo xuống để tải lại */
+#pull{position:absolute;left:0;right:0;top:calc(100% - 2px);height:130px;pointer-events:none}#pull path{fill:var(--fill)}
+#pull b{position:absolute;left:50%;top:0;display:flex;gap:7px;margin-left:-22px}#pull b i{width:10px;height:10px;border-radius:58% 42% 50% 50%/45% 58% 42% 55%;background:#fff8ea}
+#pull.load b i{animation:bounce .7s infinite var(--ease)}#pull.load b i:nth-child(2){animation-delay:.1s}#pull.load b i:nth-child(3){animation-delay:.2s}@keyframes bounce{40%{transform:translateY(-8px)}}
+/* Vòng chờ quanh dấu tích */
+.job:not(.made) .tick{position:relative;border-color:var(--line)}
+.job:not(.made) .tick::before{content:"";position:absolute;inset:-5px;border-radius:50%;background:conic-gradient(var(--w) calc(var(--p)*1turn),#0000 0);-webkit-mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px));mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px))}
+html[data-theme=dark] .job:not(.made) .tick{border-color:var(--line)}
+.job.late{border-color:var(--w)}.job.late .wait{color:var(--bad);font-weight:700}.job.late .tick::before{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.graph i,.art i,#toast .mk svg,#pull.load b i,.job.late .tick::before{animation:none!important}}
