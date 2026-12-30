@@ -197,3 +197,4 @@ main[data-dir=back].in>*,main[data-dir=back] .sale>section{animation-name:fromL}
 /* Ô món, thẻ ngoài màn hình chưa cần tính bố cục và vẽ */
 .grid>.tile:nth-child(n+15),.list.two>article:nth-child(n+15){content-visibility:auto;contain-intrinsic-size:auto 138px}
 #cart,nav{contain:layout style}
+.who{font-weight:600;overflow-wrap:anywhere}

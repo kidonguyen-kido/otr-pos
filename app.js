@@ -40,7 +40,7 @@ const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const PRE='otr105.';
 function load(k){try{return JSON.parse(localStorage.getItem(PRE+k))}catch{return null}}
 function store(k,v){try{if(v==null)localStorage.removeItem(PRE+k);else localStorage.setItem(PRE+k,JSON.stringify(v));return true}catch{return false}}
-const blank=()=>({id:uuid(),items:[],type:types[0],discount:0,table:'',note:''});
+const blank=()=>({id:uuid(),items:[],type:types[0],discount:0,table:'',note:'',customer:''});
 let auth=load('auth'),state=null,cart=blank(),attempt=null,draftKey='draft';
 let tab=0,selling=false,category='',pin='',busy=false,orders=[],period='day',report=null,receipt=null;
 let nav=0,cache={},timer,expire,offline=false,loading=0;
@@ -258,7 +258,7 @@ function syncPill(){
 }
 function showQueue(){
   const q=queue();
-  dialog('Orders waiting to save',q.length?'<p>These orders are only on this device. Do not delete the app until they are sent.</p>'+q.map(j=>'<article>'+pair(j.action==='pay'?'Paid · '+esc(j.data.method):'Saved order, unpaid',money(j.data.total))+
+  dialog('Orders waiting to save',q.length?'<p>These orders are only on this device. Do not delete the app until they are sent.</p>'+q.map(j=>'<article>'+pair(j.action==='pay'?'Paid · '+esc(j.data.method):'Saved order, unpaid',money(j.data.total))+(j.data.customer?'<small>'+esc(j.data.customer)+'</small>':'')+
     '<small>'+j.data.items.map(v=>v.qty+' × '+esc(v.name)).join(', ')+'</small>'+(j.error?'<p class="bad">'+esc(j.error)+'</p><div class="row">'+btn('dropJob','Discard','plain bad',j.data.key)+btn('fixJob','Fix in cart','primary grow',j.data.key)+'</div>':'')+'</article>').join('')+(q.some(j=>!j.error)?btn('sendNow','Send now','primary full'):''):
     empty('All orders are saved to Google Sheets.'));
 }
@@ -380,6 +380,12 @@ function refreshTiles(){
     el.classList.remove('bump');requestAnimationFrame(()=>el.classList.add('bump'));
   }
 }
+// Tên khách: ô trong giỏ và ô lúc thanh toán ghi vào cùng một chỗ.
+const customerField=id=>field(id,'Customer name (optional)',cart.customer||'','maxlength="60" placeholder="Name on the bill" autocomplete="off" autocapitalize="words" enterkeyhint="done"');
+function watchCustomer(id){
+  const el=$(id);el.oninput=()=>{cart.customer=el.value;persist();const same=id==='payer'&&$('customer');if(same)same.value=el.value};
+  el.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();el.blur()}};
+}
 const sub=()=>php(cart.items.reduce((s,p)=>s+p.qty*p.price,0));
 function stale(v){if(cart.status==='PAID'&&cart.originalIds?.includes(v.id))return false;return !state.menu.some(p=>p.id===v.id&&p.available&&p.price===v.price&&p.name===v.name)}
 let drawn=new Set();
@@ -390,9 +396,10 @@ function drawCart(){
   <div class="list">${cart.items.map((v,i)=>`<div class="item ${drawn.has(v.id+'|'+v.pref)?'':'new'}">${locked?`<span class="info"><b>${esc(v.name)}</b></span>× ${v.qty}`:btn('cup',`<b>${esc(v.name)}</b><small>${esc(v.pref||'Iced')}${stale(v)?' · <span class="bad">Price changed</span>':''}</small>`,'info',i)+stepper(v,i)}<strong>${money(v.price*v.qty)}</strong></div>`).join('')||empty('Tap an item to add it.')}</div>
   ${locked?'<p>Status unknown. Keep the order open and retry.</p>'+btn('retry','Retry transaction','primary full'):
   `<div class="segment">${types.map(t=>btn('type',t,cart.type===t?'active':'',t)).join('')}</div>
-  <div class="row"><div class="grow muted">Subtotal<b class="block" style="color:var(--ink)">${money(sub())}</b></div><div class="grow">${field('discount','Discount (₱)',cart.discount>0?cart.discount:'','inputmode="decimal" maxlength="12" placeholder="0" autocomplete="off"')}</div></div><div id="totals"></div>`}`;
+  ${customerField('customer')}<div class="row"><div class="grow muted">Subtotal<b class="block" style="color:var(--ink)">${money(sub())}</b></div><div class="grow">${field('discount','Discount (₱)',cart.discount>0?cart.discount:'','inputmode="decimal" maxlength="12" placeholder="0" autocomplete="off"')}</div></div><div id="totals"></div>`}`;
   const list=el.querySelector('.list');if(scroll)list.scrollTop=scroll;if(cart.items.some(v=>!drawn.has(v.id+'|'+v.pref)))list.querySelector('.new:last-child')?.scrollIntoView({block:'nearest'});
   drawn=keys;
+  if(!locked)watchCustomer('customer');
   if(!locked)$('discount').oninput=()=>{cart.discount=val('discount')===''?0:number('discount');if(isNaN(cart.discount))cart.discount=-1;persist();totals()};
   totals();pills();
 }
@@ -439,9 +446,10 @@ function editCup(i){
 function checkout(method=cash){
   if(!cart.items.length||cart.discount<0||cart.discount>sub()||cart.items.some(stale))throw Error('Check items and discount.');
   const due=php(sub()-cart.discount);
-  dialog('Pay',pair('Amount due',money(due),'total')+'<div class="segment">'+methods.map(m=>btn('method',m,m===method?'active':'',m)).join('')+'</div>'+
+  dialog('Pay',pair('Amount due',money(due),'total')+customerField('payer')+'<div class="segment">'+methods.map(m=>btn('method',m,m===method?'active':'',m)).join('')+'</div>'+
     (method===cash?amountField('received','Cash received (₱)')+'<div class="quick">'+btn('denom','Exact','',due)+[100,200,500,1000].map(n=>btn('denom','₱'+n,'',n)).join('')+'</div><div id="change"></div>'+select('changeMethod','Return change via',methods,cash):tick('verified','Bank transfer received in full'))+
     '<button type="button" id="pay" data-act="pay" class="primary full" disabled>Confirm payment</button>');
+  watchCustomer('payer');
   if(method===cash){$('received').oninput=calc;calc()}
   else $('verified').onchange=()=>{$('pay').disabled=!$('verified').checked};
   pills();
@@ -458,7 +466,7 @@ function localReceipt(d){
 }
 function submitOrder(action){
   if(!attempt){
-    const data={...cart,key:uuid(),total:php(sub()-cart.discount)};
+    const data={...cart,customer:(cart.customer||'').trim(),key:uuid(),total:php(sub()-cart.discount)};
     if(action==='pay'){
       data.method=$('received')?cash:bank;
       if(data.method===cash){data.cash=number('received');data.changeMethod=val('changeMethod')}else data.confirmed=$('verified').checked;
@@ -518,7 +526,7 @@ function drawOrders(r){
 }
 function invoiceCard(o){
   const current=o.day===state.today;
-  const head=`<div class="row"><b class="grow">#${esc(o.no)}${o.table?' · Table '+esc(o.table):''}</b><span class="badge ${o.status==='PAID'?'good':o.status==='REFUNDED'?'bad':''}">${statuses[o.status]}</span></div>
+  const head=`<div class="row"><b class="grow">#${esc(o.no)}${o.table?' · Table '+esc(o.table):''}</b><span class="badge ${o.status==='PAID'?'good':o.status==='REFUNDED'?'bad':''}">${statuses[o.status]}</span></div>${o.customer?'<div class="who">'+esc(o.customer)+'</div>':''}
     <small>${vn(o.day)} · ${o.time} · ${esc(o.method||o.type)}</small><div class="row"><strong class="grow">${money(o.total)}</strong>${current?'<span class="hint"></span>':''}</div>`;
   return `<article class="bill">${current?`<details data-bill="${esc(o.id)}"><summary>${head}</summary><div class="items" aria-live="polite"></div></details>`:head}<div class="row acts">
     ${btn('deleteInvoice','Delete','plain bad',o.id)}${o.status==='UNPAID'?btn('cancel','Cancel','plain bad',o.id)+btn('reopen','Open order','',o.id):
@@ -540,7 +548,7 @@ document.addEventListener('toggle',async e=>{
 },true);
 async function reopen(id){
   if(attempt)return notice('Check the pending transaction in the cart first.');
-  if((cart.items.length||cart.version||cart.table||cart.note||cart.discount)&&!await ask('Replace the current cart? Unsaved edits will be lost.','Replace'))return;
+  if((cart.items.length||cart.version||cart.table||cart.note||cart.customer||cart.discount)&&!await ask('Replace the current cart? Unsaved edits will be lost.','Replace'))return;
   const o=await api('detail',{id});
   if(!['PAID','UNPAID'].includes(o.status)||o.pending)throw Error('Order is no longer editable.');
   cart={...o,originalIds:o.items.map(v=>v.id)};persist();go(0,true);
@@ -551,7 +559,7 @@ function showReceipt(o,update){
   const html=`<section class="paper w${c.width==='58'?58:80}">${logo}<h2>${esc(c.name)}</h2>
   ${[c.address,c.phone].filter(Boolean).map(v=>'<div>'+esc(v)+'</div>').join('')}
   <hr><b>SALES RECEIPT</b><div>${o.no?'#'+esc(o.no):'Getting number…'}</div><div>${vn(o.actualDay||o.day)} · ${o.time}</div>${o.actualDay&&o.actualDay!==o.day?'<div>Business day · '+vn(o.day)+'</div>':''}
-  <div>${esc(o.type)}${o.table?' · Table '+esc(o.table):''}</div>${o.status==='REFUNDED'?'<b>REFUNDED</b>':o.status==='UNPAID'?'<b>UNPAID</b>':''}<hr>
+  <div>${esc(o.type)}${o.table?' · Table '+esc(o.table):''}</div>${o.customer?'<div>Customer · '+esc(o.customer)+'</div>':''}${o.status==='REFUNDED'?'<b>REFUNDED</b>':o.status==='UNPAID'?'<b>UNPAID</b>':''}<hr>
   ${o.items.map(v=>'<div class="left">'+esc(v.name)+(v.pref?' · '+esc(v.pref):'')+'</div>'+pair(v.qty+' × '+money(v.price),money(php(v.qty*v.price)))).join('')}<hr>
   ${pair('Subtotal',money(o.subtotal))}${pair('Discount',money(o.discount))}${pair('<b>Total</b>',money(o.total),'grand')}
   ${o.adjusted?'<b>Adjusted order</b>':''}${pair(o.adjusted?'Original payment':'Payment',esc(o.method))}${!o.adjusted&&o.method===cash?pair('Received',money(o.cash))+pair('Change',money(o.change)):''}
@@ -799,7 +807,7 @@ const actions={
   propose:async()=>{
     if(cart.discount<0||cart.discount>sub())throw Error('Review discount.');
     cart.revisionKey=cart.revisionKey||uuid();persist();
-    const o=await api('propose',{...cart,total:php(sub()-cart.discount),key:cart.revisionKey});
+    const o=await api('propose',{...cart,customer:(cart.customer||'').trim(),total:php(sub()-cart.discount),key:cart.revisionKey});
     cart=blank();persist();delete cache.orders;go(1);if(o.pending)await settlement(o.pending);
   },
   orderPage:p=>{loadOrders(+p);window.scrollTo(0,0)},reopen,settlement,view:async id=>showReceipt(await api('detail',{id})),print:()=>window.print(),
@@ -823,7 +831,7 @@ const actions={
     const j=jobOf(key);if(!j)return;
     if(attempt)return notice('Check the pending transaction in the cart first.');
     if(cart.items.length&&!await ask('Replace the current cart with this order?','Replace'))return;
-    const {id,items,type,discount,table,note}=j.data;cart={id,items,type,discount,table,note};persist();patchJob(key,null);syncPill();go(0,true);
+    const {id,items,type,discount,table,note,customer}=j.data;cart={id,items,type,discount,table,note,customer};persist();patchJob(key,null);syncPill();go(0,true);
   },
   peek:showSales,theme:setTheme,install:installApp
 };
