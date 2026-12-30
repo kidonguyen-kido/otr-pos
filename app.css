@@ -210,11 +210,11 @@ main[data-dir=back].in>*,main[data-dir=back] .sale>section{animation-name:fromL}
 .job li{position:relative;display:flex;gap:10px;padding:3px 0;font-size:18px;line-height:1.35}
 .job li b{min-width:22px;color:var(--brand);text-align:right}.job li small{font-size:14px}
 html[data-theme=dark] .job li b{color:#9dbcff}
-.tick{flex:none;width:60px;height:60px;min-height:60px;padding:0;border-radius:50%;border:2px solid var(--brand);background:none;color:var(--brand)}
-.tick svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:.45}
-html[data-theme=dark] .tick{border-color:#9dbcff;color:#9dbcff}
-.job.made .tick,html[data-theme=dark] .job.made .tick{background:#2f6b4a;border-color:#2f6b4a;color:#fff}
-.job.made .tick svg{opacity:1;stroke-dasharray:24;animation:draw .28s var(--ease) both}
+button.tick{flex:none;width:60px;height:60px;min-height:60px;padding:0;border-radius:50%;border:2px solid var(--brand);background:none;color:var(--brand)}
+button.tick svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:.45}
+html[data-theme=dark] button.tick{border-color:#9dbcff;color:#9dbcff}
+.job.made button.tick,html[data-theme=dark] .job.made button.tick{background:#2f6b4a;border-color:#2f6b4a;color:#fff}
+.job.made button.tick svg{opacity:1;stroke-dasharray:24;animation:draw .28s var(--ease) both}
 .job.made li span{text-decoration:line-through;opacity:.55}
 @keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 .job.fresh{animation:rise .4s var(--ease) both}
@@ -222,7 +222,7 @@ html[data-theme=dark] .tick{border-color:#9dbcff;color:#9dbcff}
 #making details{margin-top:16px}#making summary{padding:12px 2px;font-weight:600;color:var(--muted);cursor:pointer}
 .was{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.was span{flex:1;color:var(--muted);font-size:15px}.was button{white-space:nowrap}
 @media(min-width:740px){#making{max-width:none}.jobs{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.launch>button{min-height:200px}#today strong{font-size:30px}}
-@media(prefers-reduced-motion:reduce){.job.fresh,.job.made .tick svg,#today .hush.wait i{animation:none}}
+@media(prefers-reduced-motion:reduce){.job.fresh,.job.made button.tick svg,#today .hush.wait i{animation:none}}
 #making summary span{display:inline-block;margin-left:4px;transition:transform .2s}#making details[open] summary span{transform:rotate(90deg)}
 .was-entry{display:block;margin:2px 0 4px;overflow-wrap:anywhere}
 
@@ -264,8 +264,8 @@ html[data-theme=dark] #filters button[style]:not(.active){background:color-mix(i
 #pull b{position:absolute;left:50%;top:0;display:flex;gap:7px;margin-left:-22px}#pull b i{width:10px;height:10px;border-radius:58% 42% 50% 50%/45% 58% 42% 55%;background:#fff8ea}
 #pull.load b i{animation:bounce .7s infinite var(--ease)}#pull.load b i:nth-child(2){animation-delay:.1s}#pull.load b i:nth-child(3){animation-delay:.2s}@keyframes bounce{40%{transform:translateY(-8px)}}
 /* Vòng chờ quanh dấu tích */
-.job:not(.made) .tick{position:relative;border-color:var(--line)}
-.job:not(.made) .tick::before{content:"";position:absolute;inset:-5px;border-radius:50%;background:conic-gradient(var(--w) calc(var(--p)*1turn),#0000 0);-webkit-mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px));mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px))}
-html[data-theme=dark] .job:not(.made) .tick{border-color:var(--line)}
-.job.late{border-color:var(--w)}.job.late .wait{color:var(--bad);font-weight:700}.job.late .tick::before{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{opacity:.35}}
-@media(prefers-reduced-motion:reduce){.graph i,.art i,#toast .mk svg,#pull.load b i,.job.late .tick::before{animation:none!important}}
+.job:not(.made) button.tick{position:relative;border-color:var(--line)}
+.job:not(.made) button.tick::before{content:"";position:absolute;inset:-5px;border-radius:50%;background:conic-gradient(var(--w) calc(var(--p)*1turn),#0000 0);-webkit-mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px));mask:radial-gradient(closest-side,#0000 calc(100% - 6px),#000 calc(100% - 5px))}
+html[data-theme=dark] .job:not(.made) button.tick{border-color:var(--line)}
+.job.late{border-color:var(--w)}.job.late .wait{color:var(--bad);font-weight:700}.job.late button.tick::before{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.graph i,.art i,#toast .mk svg,#pull.load b i,.job.late button.tick::before{animation:none!important}}
