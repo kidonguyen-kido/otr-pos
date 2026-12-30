@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.1.0';
+const VERSION='v1.2.0';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -20,7 +20,8 @@ const paths=[
 'M10 3a7 7 0 1 0 .01 0M15 15l6 6',
 'M3 6h17l-2 10H6L3 3H1M8 20h1m7 0h1',
 'M5 3h14v18l-3-2-4 2-4-2-3 2zM9 10h6M12 7v6',
-'M14 5H5v15h15v-9M11 12l7-7 2 2-7 7-3 1z'];
+'M14 5H5v15h15v-9M11 12l7-7 2 2-7 7-3 1z',
+'M4 6h16v15H4zM4 10h16M8 3v5M16 3v5M8 14h2M14 14h2M8 17h2'];
 const icon=i=>'<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[i]+'"/></svg>';
 const btn=(action,text,cls='',value='')=>`<button type="button" class="${cls}" data-act="${action}" data-val="${esc(value)}">${text}</button>`;
 const field=(id,label,v='',attrs='')=>`<label>${label}<input id="${id}" value="${esc(v)}" ${attrs}></label>`;
@@ -116,7 +117,7 @@ function dropIn(box,text,top){
   text.animate([{opacity:0},{opacity:0,offset:.55},{opacity:1}],{duration:560});
 }
 function dialog(title,body,save,submit){
-  receipt=null;
+  receipt=big=null;
   if($('modal').contains($('toast')))document.body.append($('toast'));
   $('content').innerHTML=`<div class="row"><h2 class="grow">${title}</h2>${btn('close','×','close plain')}</div>`+
     (submit?`<form>${body}<button class="primary full">${save}</button></form>`:body);
@@ -127,7 +128,7 @@ function dialog(title,body,save,submit){
 }
 function closeBox(){
   delete spots.modal;delete spots.theme;
-  receipt=null;if($('modal').contains($('toast')))document.body.append($('toast'));
+  receipt=big=null;if($('modal').contains($('toast')))document.body.append($('toast'));
   if($('modal').open)$('modal').close();$('content').innerHTML='';
 }
 function ask(text,yes='OK',danger=false){
@@ -159,7 +160,7 @@ addEventListener('pagehide',saveViews);document.addEventListener('visibilitychan
 function dots(){$('dots').innerHTML=Array.from({length:6},(_,i)=>'<i class="'+(i<pin.length?'on':'')+'"></i>').join('')}
 function lockHint(){const n=queue().length;$('lockHint').textContent=n?n+(n>1?' orders are':' order is')+' waiting to send. Unlock to continue.':'Enter your six-digit PIN'}
 function lockLocal(message=''){
-  clearTimeout(expire);clearTimeout(retryTimer);nav++;closeBox();if($('confirm').open)$('confirm').close();
+  clearTimeout(expire);clearTimeout(retryTimer);nav++;closeBox();cl=null;if($('confirm').open)$('confirm').close();
   auth=null;store('auth',null);state=null;report=null;cache={};orders=[];todayOrders=null;peek='';reportDay='';store('views',null);board=null;store('board',null);selling=false;pin='';
   $('page').innerHTML=$('printer').innerHTML='';$('pinError').textContent=message;
   dots();lockHint();$('lock').classList.remove('leaving');$('lock').hidden=false;$('shell').hidden=true;$('toast').hidden=true;
@@ -183,7 +184,7 @@ function start(data,cached){
   if(cached){cache=loadViews();board=load('board');if(board?.day!==state.today)board=null}else{store('state',data);store('views',null);board=null}
   draftKey='draft.'+state.url;
   const saved=load(draftKey);cart=saved?.cart||blank();attempt=saved?.attempt||null;
-  $('shop').textContent=state.settings.name;$('shell').hidden=false;
+  $('shop').textContent=state.settings.name;$('shell').hidden=false;paintShut();
   if(cached)$('lock').hidden=true;
   else{$('lock').classList.add('leaving');setTimeout(()=>{if(state)$('lock').hidden=true},500)}
   clearTimeout(expire);expire=setTimeout(checkExpiry,Math.max(0,auth.expires-Date.now()-auth.offset));
@@ -196,7 +197,8 @@ async function refreshState(){
   const active=state;track(true);
   try{
     const fresh=await api('init');if(state!==active)return;
-    Object.assign(state,fresh);store('state',fresh);$('shop').textContent=state.settings.name;
+    const was=shut();Object.assign(state,fresh);store('state',fresh);
+    if(was!==shut()){paintShut();if(!busy&&!$('modal').open)go(tab)}$('shop').textContent=state.settings.name;
     if(selling||tab===2){filters();products();if(selling)drawCart()}
     warm();
   }catch(e){if(state===active&&expired(e))fail(e);else if(state===active)notice('Using the menu saved on this device. '+plain(e))}
@@ -208,26 +210,97 @@ async function warm(){
   catch(e){if(state===active&&expired(e))fail(e)}
 }
 function checkExpiry(){if(auth&&Date.now()+auth.offset>=auth.expires){if(busy)expire=setTimeout(checkExpiry,250);else lockLocal('Session ended. Please enter the PIN again.')}}
+/* Chốt ca: rà soát, đếm tiền, nhập PIN rồi ra phiếu. */
+let cl=null;
 async function closing(){
   if(queue().length){await flush();if(queue().length)throw Error(queue().length+' order(s) not saved yet. Finish them before closing the shift.')}
   if(attempt)throw Error('The cart has a transaction with unknown status. Check it before closing the shift.');
-  showShift(await api('shiftPreview'),false);
+  cl={p:await api('closeInfo'),cash:'',bank:'',open:['',''],why:''};closeCheck();
 }
-function showShift(p,changed){
-  const [,,income,refund,expense,cashNet,bankNet,net]=p.totals;
-  const summary=(changed?'<p class="bad">Figures changed. Check again.</p>':'')+'<small>'+esc(p.period)+'</small><article>'+
-    pair('Paid receipts today',String(p.dayCount))+pair('Net POS sales',money(p.posRevenue))+pair('Outside POS sales',money(p.dayOutside))+pair('Daily sales',money(p.posRevenue+p.dayOutside),'total')+
-    '</article><article><h3>Shift cash flow</h3>'+pair('Other income',money(income-p.outsideRevenue-p.extraRevenue))+pair('Refund',money(refund))+pair('Other expenses',money(expense))+
-    pair('Net cash',money(cashNet))+pair('Net transfers',money(bankNet))+pair('Net total',money(net),'total')+pair('All outstanding orders',money(p.totals[8]))+'</article>';
-  dialog('Shift summary',summary,'Continue to PIN',()=>confirmShift(p,summary));
+const steps=i=>'<div class="steps" role="img" aria-label="Step '+i+'/3">'+[1,2,3].map(k=>'<i class="'+(k<=i?'on':'')+'"></i>').join('')+'</div>';
+const billCount=n=>n+(n===1?' receipt':' receipts');
+function closeCheck(changed){
+  const r=cl.p.review,sum=(a,f)=>php(a.reduce((s,o)=>s+f(o),0));
+  const list=(title,a,f,tone)=>'<article class="chk"><div class="row"><b class="grow">'+title+'</b><span class="badge '+(a.length?tone:'good')+'">'+(a.length?billCount(a.length)+' · '+money(sum(a,f)):'None')+'</span></div>'+
+    a.slice(0,8).map(o=>'<div class="pair"><span>#'+esc(o.no)+(o.customer?' · '+esc(o.customer):'')+'<small>'+esc(o.time.slice(0,5))+'</small></span><b>'+money(f(o))+'</b></div>').join('')+(a.length>8?'<small>And '+billCount(a.length-8)+' more</small>':'')+'</article>';
+  dialog('Check before closing',steps(1)+(changed?'<p class="bad">The figures just changed. Check again.</p>':'')+list('Not paid yet',r.unpaid,o=>o.total,'bad')+list('Refunded',r.refunded,o=>o.total,'')+list('Discounts of 20% or more',r.cut,o=>o.discount,'')+
+    (r.prior.count?'<small>From previous days: '+billCount(r.prior.count)+' unpaid · '+money(r.prior.amount)+'</small>':'')+'<div class="row">'+(r.unpaid.length?btn('goUnpaid','Collect first','grow'):'')+btn('closeCount','Continue','primary grow')+'</div>');
 }
-function confirmShift(p,summary){
-  dialog('Close shift',summary+field('shiftPin','Enter PIN to close the shift and lock','','type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required'),'Close and lock',async()=>{
+function closeCount(){
+  const b=cl.p.balances,net=k=>pair('In and out this shift',(b[4+k]>0?'+':'')+money(b[4+k]));
+  const part=(k,title,input)=>'<article><h3>'+title+'</h3>'+(b[k]===null?maybe(amountField('open'+k,'Opening, not entered in Reports yet (₱)',cl.open[k])):pair('Opening',money(b[k])))+net(k)+'<div id="need'+k+'"></div>'+input+'<div id="gap'+k+'" aria-live="polite"></div></article>';
+  const maybe=h=>h.replace(' required','');
+  dialog('Count the closing cash',steps(2)+part(0,'Cash drawer',amountField('counted','Cash counted (₱)',cl.cash))+'<div id="gapWhy" hidden>'+field('why','Reason for the difference',cl.why,'maxlength="150" placeholder="For example: wrong change given"')+'</div>'+
+    part(1,'Bank account',maybe(amountField('counted1','Closing balance (₱), optional',cl.bank))),'Continue',()=>{
+    paint();closePin();
+  });
+  const read=id=>val(id)===''?null:number(id);
+  function paint(){
+    cl.cash=val('counted');cl.bank=val('counted1');cl.why=val('why');cl.gap=0;
+    for(const k of [0,1]){
+      if($('open'+k))cl.open[k]=val('open'+k);
+      const o=$('open'+k)?read('open'+k):b[k],v=read(k?'counted1':'counted'),need=o===null||isNaN(o)?null:php(o+b[4+k]),d=need===null||v===null||isNaN(v)?null:php(v-need);
+      $('need'+k).innerHTML=pair('Expected',need===null?'—':money(need),'total');
+      $('gap'+k).innerHTML=d===null?'':'<div class="gap '+(d?d<0?'less':'more':'same')+'"><span>'+(d?d<0?'Short':'Over':'No difference')+'</span><strong>'+(d?money(Math.abs(d)):'Matches')+'</strong></div>';
+      if(!k)cl.gap=d||0;
+    }
+    $('gapWhy').hidden=!cl.gap;$('why').required=!!cl.gap;
+  }
+  $('content').querySelector('form').oninput=paint;paint();$('counted').focus({preventScroll:true});
+}
+function closePin(){
+  const p=cl.p,b=p.balances,[,,,refund,expense,cashNet,bankNet]=p.totals,amount=v=>v===''?null:Number(v);
+  dialog('Close shift',steps(3)+'<small>'+esc(p.period)+'</small><article>'+pair('Paid receipts',String(p.dayCount))+pair('Total sales',money(php(p.posRevenue+p.dayOutside)),'total')+pair('Refunds',money(refund))+pair('Expenses',money(expense))+pair('Net cash',money(cashNet))+pair('Net transfers',money(bankNet))+pair('Outstanding',money(p.totals[8]))+
+    pair('Cash counted',money(cl.cash),'total')+(cl.gap?pair('Difference',(cl.gap>0?'+':'−')+money(Math.abs(cl.gap)),'bad')+'<small>'+esc(cl.why)+'</small>':'')+'</article>'+btn('closeCount','‹ Count again','plain')+pinField('shiftPin','Enter PIN to close the shift and lock'),'Close and lock',async()=>{
     const code=val('shiftPin');$('shiftPin').value='';
-    const r=await rpc('closeShift',auth.token,code,p.totals);
-    if(r.changed)return showShift(r.changed,true);
-    lockLocal('Shift closed at '+r.time+' · '+r.count+' receipts · Net '+money(r.net));
+    const r=await rpc('closeShift',auth.token,code,p.totals,{cash:amount(cl.cash),bank:amount(cl.bank),openCash:b[0]===null?amount(cl.open[0]):null,openBank:b[1]===null?amount(cl.open[1]):null,why:cl.gap?cl.why:''});
+    if(r.changed){cl.p=r.changed;return closeCheck(true)}
+    // Khóa quầy trước rồi mới hiện phiếu, để phiếu còn mở thì cũng không ai bán thêm được.
+    const shop=state.settings.name;lockLocal('Shift closed at '+r.time+' · '+billCount(r.count));
+    showSlips({day:r.day,prev:'',next:'',slips:[{lines:r.lines}]},shop,true);
   });$('shiftPin').focus();
+}
+
+/* ---------- Phiếu chốt ca ---------- */
+// Máy chủ trả từng dòng [nhãn, giá trị]. Kẻ một vạch trước mỗi nhóm.
+const slipBreaks=new Set(['Paid receipts','Opening cash','Opening bank balance','Closed before at']),slipLong=new Set(['Reason','Closed before at']);
+const slipPaper=(v,shop)=>'<section class="paper slip w'+(state?.settings.width==='58'?58:80)+'"><h2>'+esc(shop)+'</h2><b>SHIFT CLOSING SLIP</b><hr>'+v.lines.map(([a,b],i)=>(i&&(slipBreaks.has(a)||/^Counted cash|Closing bank balance$/.test(a)&&!v.lines.slice(0,i).some(l=>l[0]===(/^Counted/.test(a)?'Opening cash':'Opening bank balance')))?'<hr>':'')+(slipLong.has(a)?'<div class="left">'+esc(a)+' · '+esc(b)+'</div>':pair(esc(a),esc(b)))).join('')+'<hr><div>Closed by</div><br><br></section>';
+function showSlips(r,shop=state.settings.name,fresh=false){
+  const paper=r.slips.map(v=>slipPaper(v,shop)).join('');
+  dialog('Closing slip',(fresh?'<div class="done"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25"/><path d="M15 27l8 8 15-17"/></svg><b>Shift closed, slip saved</b></div>':
+    '<div class="row daypick"><button type="button" data-act="slip" data-val="'+r.prev+'" aria-label="Previous slip" '+(r.prev?'':'disabled')+'>‹</button><b class="grow">'+(r.day?vn(r.day):'')+'</b><button type="button" data-act="slip" data-val="'+r.next+'" aria-label="Next slip" '+(r.next?'':'disabled')+'>›</button></div>')+
+    (r.slips.some(v=>v.auto)?'<p class="muted">This shift closed by itself at 2 AM, so the cash was not counted.</p>':r.slips.some(v=>v.made)?'<p class="muted">This shift was closed before the app had slips, so this one is rebuilt from Google Sheets.</p>':'')+
+    (paper||empty('No closing slip for this day.'))+'<div class="row">'+btn('close','Done','grow')+(paper?btn('print','Print','primary grow'):'')+'</div>');
+  $('printer').innerHTML=paper;
+}
+
+/* ---------- Quầy đã đóng ---------- */
+// Chốt ca xong, đăng nhập lại trong cùng ngày bán hàng chỉ để xem. Máy chủ cũng chặn mọi thao tác ghi, ở đây chỉ ẩn nút cho gọn.
+const shut=()=>!!state?.closed,shutText='The register is closed, view only. Tap Reopen shift on the Sales screen to continue.';
+const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','sendNow','dropJob','fixJob','madeIt','remake']);
+let shutAt=0;
+function paintShut(){
+  document.documentElement.classList.toggle('shut',shut());shutAt=Date.now();
+  $('logout').textContent=shut()?'Lock':'Close shift';syncPill();
+}
+function refreshShut(){shutAt=Date.now();refreshState()}
+function shutHome(){
+  const c=state.closed,n=queue().length;
+  show('<h1>Sales</h1><article class="shutcard"><span class="sign" aria-hidden="true"><i>CLOSED</i></span><div class="grow"><h2>Register closed</h2><p>'+(c.auto?'The shift closed by itself at':'Shift closed at')+' '+c.time+' · business day '+vn(c.day)+'.</p><p class="muted">Receipts, cash flow and reports can still be viewed.</p></div><div class="row">'+btn('slip','Closing slip','grow',c.day)+btn('startShift',c.same?'Reopen shift':'Open a new shift','primary grow')+'</div></article>'+
+    (n?'<article class="bad"><b>'+n+(n>1?' orders are':' order is')+' still on this device. Reopen the shift to send.</b></article>':'')+'<div class="lines"><div id="priorBox"></div></div><div class="launch"><div id="today"></div></div>');
+  priorBanner();today();
+}
+async function openAgain(code){
+  const r=await rpc('startShift',auth.token,code);
+  auth=r.session;auth.offset=auth.now-Date.now();store('auth',auth);closeBox();
+  start(r.data,false);notice(state.closed?shutText:'The register is open.',null,!state.closed);
+}
+const pinField=(id,label)=>field(id,label,'','type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required');
+function startShift(){
+  if(!state.closed.same)return openAgain('');
+  dialog('Reopen shift','<p>Continue the shift of '+vn(state.closed.day)+'. No new shift is created. The closing cash is counted again when you close. The closing at '+state.closed.time+' stays on the slip.</p>'+pinField('againPin','Enter PIN'),'Reopen shift',()=>{
+    const code=val('againPin');$('againPin').value='';return openAgain(code);
+  });$('againPin').focus();
 }
 
 /* ---------- Hàng đợi đơn: đơn mới nằm trên máy cho tới khi máy chủ xác nhận ---------- */
@@ -236,12 +309,13 @@ const queue=()=>load('queue')||[];
 function forgetReports(){for(const k in cache)if(k.startsWith('report'))delete cache[k]}
 function patchJob(key,change){return store('queue',queue().flatMap(j=>j.data.key!==key?[j]:change?[{...j,...change}]:[]))}
 function flush(){
+  if(shut())return Promise.resolve();
   if(!flushing)flushing=drain().finally(()=>{flushing=null;syncPill()});
   return flushing;
 }
 async function drain(){
   clearTimeout(retryTimer);
-  while(auth&&state){
+  while(auth&&state&&!shut()){
     const job=queue().find(j=>!j.error);if(!job)return;
     syncPill();
     let o;
@@ -267,13 +341,14 @@ function synced(job,o){
 }
 function syncPill(){
   const el=$('sync'),q=queue(),bad=q.filter(j=>j.error).length,wait=q.length-bad;
+  if(shut()){el.className='sync shut';el.textContent='Register closed'+(q.length?' · '+q.length+' waiting':'');return}
   el.className='sync '+(bad||tries>2&&wait?'error':wait||offline?'wait':'');
   el.textContent=bad?bad+' to review':wait?(tries?wait+' not sent, retrying':'Saving '+wait+'…'):offline?'Offline':'Register open';
 }
 function showQueue(){
   const q=queue();
   dialog('Orders waiting to save',q.length?'<p>These orders are only on this device. Do not delete the app until they are sent.</p>'+q.map(j=>'<article>'+pair(j.action==='pay'?'Paid · '+esc(j.data.method):'Saved order, unpaid',money(j.data.total))+(j.data.customer?'<small>'+esc(j.data.customer)+'</small>':'')+
-    '<small>'+j.data.items.map(v=>v.qty+' × '+esc(v.name)).join(', ')+'</small>'+(j.error?'<p class="bad">'+esc(j.error)+'</p><div class="row">'+btn('dropJob','Discard','plain bad',j.data.key)+btn('fixJob','Fix in cart','primary grow',j.data.key)+'</div>':'')+'</article>').join('')+(q.some(j=>!j.error)?btn('sendNow','Send now','primary full'):''):
+    '<small>'+j.data.items.map(v=>v.qty+' × '+esc(v.name)).join(', ')+'</small>'+(j.error?'<p class="bad">'+esc(j.error)+'</p><div class="row">'+btn('dropJob','Discard','plain bad',j.data.key)+btn('fixJob','Fix in cart','primary grow',j.data.key)+'</div>':'')+'</article>').join('')+(q.some(j=>!j.error)&&!shut()?btn('sendNow','Send now','primary full'):''):
     empty('All orders are saved to Google Sheets.'));
 }
 
@@ -315,6 +390,7 @@ function go(i,editing=false,prior=false){
   else drawReport();
 }
 function home(){
+  if(shut())return shutHome();
   const n=cart.items.reduce((s,v)=>s+v.qty,0);
   show('<h1>Sales</h1><div class="launch">'+btn('newOrder','<span class="art" aria-hidden="true"><i></i><i></i><i></i></span>'+icon(8)+'New order','primary')+'<div id="today"></div></div><div class="lines">'+
     (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div><section id="making" aria-label="Orders in progress"></section>');
@@ -493,7 +569,7 @@ function submitOrder(action){
     // Đơn mới: ghi vào hàng đợi trên máy rồi trả màn hình ngay. Mã giao dịch chống ghi trùng khi gửi lại.
     if(!cart.version&&store('queue',[...queue(),{action,data,at:Date.now()}])){
       cart=blank();persist();closeBox();
-      if(action==='pay')showReceipt(localReceipt(data));else notice('Order received, saving…');
+      if(action==='pay')bigChange(localReceipt(data));else notice('Order received, saving…');
       products();drawCart();$('cart')?.classList.remove('open');flush();return;
     }
     attempt={action,data};persist();
@@ -513,7 +589,7 @@ async function sendAttempt(){
   if(o.day!==state.today){state.prior=null;state.priorTime=1}
   cart=blank();attempt=null;persist();place(o);$('cart')?.classList.remove('open');
   if(selling){products();drawCart()}
-  if(req.action==='pay')showReceipt(o);else{closeBox();notice('Order saved #'+o.no,null,true)}
+  if(req.action==='pay')bigChange(o);else{closeBox();notice('Order saved #'+o.no,null,true)}
   warm();
 }
 
@@ -521,10 +597,13 @@ async function sendAttempt(){
 const statuses={UNPAID:'Unpaid',PAID:'Paid',REFUNDED:'Refunded'};
 const stamp=v=>{Object.defineProperty(v,'loaded',{value:Date.now(),configurable:true});return v};
 let priorMode=false,pageNo=0,ordersAt=0;
+// Lọc và tìm trên máy chủ, vì mỗi lần chỉ tải 30 hóa đơn.
+let billFilter='',nextFilter='';
+const FILTERS=[['','All'],['UNPAID','Unpaid'],['cash',cash],['bank',bank],['REFUNDED','Refunded']];
 function invoices(prior){
-  priorMode=prior;pageNo=0;
-  show(prior?'<h1>Unpaid · Previous days</h1><div class="tools">'+search('Receipt no.')+btn('chooseOrder','Today')+'</div><div id="results"></div>':
-    '<h1>Receipts</h1><div class="tools">'+search('Receipt no.')+field('day','Business day',state.today,'type="date"')+'</div><div id="queued"></div><div id="results"></div>');
+  priorMode=prior;pageNo=0;billFilter=nextFilter;nextFilter='';const find=search('Number, customer or item');
+  show(prior?'<h1>Unpaid · Previous days</h1><div class="tools">'+find+btn('chooseOrder','Today')+'</div><div id="results"></div>':
+    '<h1>Receipts</h1><div class="tools wide">'+find+field('day','Business day',state.today,'type="date"')+'</div><div class="chiprow" id="billFilter">'+FILTERS.map(([k,t])=>btn('billFilter',t,k===billFilter?'active':'',k)).join('')+'</div><div id="queued"></div><div id="results"></div>');
   let wait;$('search').oninput=()=>{clearTimeout(wait);wait=setTimeout(()=>{if($('results'))loadOrders()},450)};
   if(!prior)$('day').onchange=()=>loadOrders();
   loadOrders();
@@ -532,16 +611,16 @@ function invoices(prior){
 function loadOrders(page=0){
   if(!$('results'))return;
   nav++;pageNo=page;
-  const q=val('search'),day=priorMode?'':val('day'),plainView=!priorMode&&!q&&!page&&(!day||day===state.today);
-  if($('queued')){const j=queue().filter(j=>!j.error);$('queued').innerHTML=j.length?'<article><b>Saving '+j.length+' order(s) · '+money(j.reduce((s,v)=>s+v.data.total,0))+'</b></article>':''}
-  return view(plainView?'orders':'',async()=>stamp(await api('orderPage',{prior:priorMode,q,day:plainView?'':day,page})),drawOrders,'results');
+  const q=val('search'),day=priorMode?'':val('day'),plainView=!priorMode&&!q&&!page&&!billFilter&&(!day||day===state.today);
+  if($('queued')){const j=queue().filter(j=>!j.error);$('queued').innerHTML=j.length&&!shut()?'<article><b>Saving '+j.length+' order(s) · '+money(j.reduce((s,v)=>s+v.data.total,0))+'</b></article>':''}
+  return view(plainView?'orders':'',async()=>stamp(await api('orderPage',{prior:priorMode,q,day:plainView?'':day,page,...(billFilter&&!priorMode?{f:billFilter}:{})})),drawOrders,'results');
 }
 function drawOrders(r){
   state.today=r.today;if($('day')&&!$('day').value)$('day').value=r.day;
   orders=r.list;ordersAt=r.loaded;notePrior(r.prior);
   const {count,amount,pages,page}=r;pageNo=page;
   const pager=pages>1?'<div class="row">'+(page?btn('orderPage','‹ Previous','',page-1):'')+'<b class="grow" style="text-align:center">Page '+(page+1)+' / '+pages+'</b>'+(page+1<pages?btn('orderPage','Next ›','',page+1):'')+'</div>':'';
-  $('results').innerHTML=(count?'<article><b>Unpaid receipts: '+count+' · '+money(amount)+'</b></article>':'')+(orders.map(invoiceCard).join('')||empty('No receipts.'))+pager;
+  $('results').innerHTML=(r.found?r.found.n?'<article class="found"><b>'+billCount(r.found.n)+' · '+money(r.found.sum)+'</b></article>':'':count?'<article><b>Unpaid receipts: '+count+' · '+money(amount)+'</b></article>':'')+(orders.map(invoiceCard).join('')||empty(r.found?'No matching receipts.':'No receipts.'))+pager;
 }
 function invoiceCard(o){
   const current=o.day===state.today;
@@ -572,7 +651,17 @@ async function reopen(id){
   if(!['PAID','UNPAID'].includes(o.status)||o.pending)throw Error('Order is no longer editable.');
   cart={...o,originalIds:o.items.map(v=>v.id)};persist();go(0,true);
 }
+// Thu tiền xong: tiền trả lại hiện thật to. Hóa đơn chỉ mở khi cần.
+let big=null;
+function bigChange(o){
+  const back=Number(o.change)||0;
+  dialog('Paid','<div class="bigpay '+(back?'':'even')+'"><small>'+(back?'Give back':'Paid in full, no change')+'</small><strong>'+money(back||o.total)+'</strong></div>'+
+    pair('Bill total',money(o.total))+(o.method===cash?pair('Received',money(o.cash)):pair('Payment',esc(o.method)))+(back&&o.changeMethod&&o.changeMethod!==cash?pair('Return via',esc(o.changeMethod)):'')+'<p id="bigNo" class="muted">'+(o.no?'Saved #'+esc(o.no):'Saving order…')+'</p>'+
+    '<div class="row">'+btn('seeBill','Receipt','grow')+btn('nextOrder','Next order','primary grow')+'</div>');
+  big=o;receipt=o.id;
+}
 function showReceipt(o,update){
+  if(update&&big?.id===o.id){big={...o,change:big.change};$('bigNo').textContent='Saved #'+o.no;return}
   const c=state.settings,scroll=$('modal').scrollTop;
   const logo=/^https:\/\//i.test(c.logo)?'<img referrerpolicy="no-referrer" src="'+esc(c.logo)+'" alt="">':'<img alt="ON THE ROCKS" src="icons/receipt-logo.png">';
   const html=`<section class="paper w${c.width==='58'?58:80}">${logo}<h2>${esc(c.name)}</h2>
@@ -623,11 +712,31 @@ function catForm(name){dialog(name?'Rename category':'Add category',field('catNa
 async function changeCat(op,name,target){await api('changeCategory',{op,name,target,items:state.menu.filter(v=>v.category===name).map(p=>[p.id,p.version])});await manageCats()}
 
 /* ---------- Thu chi ---------- */
+// Mỗi ngày một nhóm kèm tổng thu, tổng chi. Khoản chi hay lặp lại thành nút ghi nhanh.
+let ledgerDays=14;
+const dayName=d=>d===state.today?'Today':d===shiftDay(state.today,-1)?'Yesterday':vn(d);
+function repeats(a){
+  const from=shiftDay(state.today,-60),m=new Map();
+  for(const v of a){
+    if(v.type!=='EXPENSE'||v.status==='VOID'||v.order||v.day<from)continue;
+    const note=entryParts(v.note).desc.trim(),k=v.category+'|'+norm(note),o=m.get(k);if(!note||note.length>40)continue;
+    if(o)o.n++;else m.set(k,{n:1,category:v.category,note,amount:v.amount,method:v.method});
+  }
+  return [...m.values()].filter(v=>v.n>1).sort((x,y)=>y.n-x.n).slice(0,4);
+}
 function ledger(){
-  nav++;show('<h1>Cash flow</h1><div class="row">'+btn('entry','＋ Income','grow','INCOME')+btn('entry','＋ Expense','primary grow','EXPENSE')+'</div><h2>Transaction history</h2><div id="results"></div>');
-  return view('ledger',()=>api('ledger'),a=>{$('results').innerHTML=a.map(v=>`<article class="bill ${v.status==='VOID'?'void':''}">
-    ${pair('<b>'+esc(v.category)+'</b>',(v.type==='INCOME'?'+':'−')+money(v.amount),v.type==='INCOME'?'good':'bad')}${entryNote(v)}
-    <div class="row"><small class="grow">${vn(v.day)} · ${v.time} · ${esc(v.method)}</small>${v.status==='VOID'?'Voided':v.order&&v.type==='INCOME'?'Surcharge':v.type==='REFUND'?'Refund':btn('editEntry','Edit','plain',v.id)+btn('void','Void entry','plain bad',v.id)}</div></article>`).join('')||empty('No transactions.')},'results');
+  nav++;show('<h1>Cash flow</h1><div class="row">'+btn('entry','＋ Income','grow','INCOME')+btn('entry','＋ Expense','primary grow','EXPENSE')+'</div><div id="quick"></div><div id="results"></div>');
+  return view('ledger',()=>api('ledger'),a=>{
+    const days=new Map(),often=repeats(a);for(const v of a){if(!days.has(v.day))days.set(v.day,[]);days.get(v.day).push(v)}
+    $('quick').innerHTML=often.length?'<small class="tip">Quick entries you repeat</small><div class="chiprow">'+often.map((v,i)=>btn('quickEntry',esc(v.note)+' · '+tag(v.amount),'',i)).join('')+'</div>':'';
+    $('results').innerHTML=[...days].slice(0,ledgerDays).map(([d,l])=>{
+      const sum=on=>php(l.filter(v=>v.status!=='VOID'&&(v.type==='INCOME')===on).reduce((s,v)=>s+v.amount,0)),i=sum(true),e=sum(false);
+      return '<section class="dayset"><div class="row"><h2 class="grow">'+dayName(d)+'</h2>'+(i?'<b class="good">+'+money(i)+'</b>':'')+(e?'<b class="bad">−'+money(e)+'</b>':'')+'</div><article>'+l.map(v=>{
+        const {desc,log}=entryParts(v.note),mark=v.status==='VOID'?'Voided':v.order&&v.type==='INCOME'?'Surcharge':v.type==='REFUND'?'Refund':'';
+        return '<div class="line '+(v.status==='VOID'?'void':'')+'"><div class="grow"><b>'+esc(v.category)+'</b><small>'+esc(desc)+'</small><small>'+v.time.slice(0,5)+' · '+esc(v.method)+(log.length?' · edited':'')+'</small></div><b class="'+(v.type==='INCOME'?'good':'bad')+'">'+(v.type==='INCOME'?'+':'−')+money(v.amount)+'</b>'+(mark?'<small class="mark">'+mark+'</small>':btn('editEntry','Edit','plain',v.id))+'</div>';
+      }).join('')+'</article></section>';
+    }).join('')+(days.size>ledgerDays?btn('moreDays','Show earlier days','full'):'')||empty('No transactions.');
+  },'results');
 }
 // Máy chủ nối các lần sửa vào cuối mô tả: " [Edited ngày giờ • was: số tiền • phương thức • danh mục • mô tả]".
 function entryParts(note){
@@ -643,18 +752,19 @@ function entryNote(v){
 }
 function editEntry(id){
   const v=cache.ledger?.find(v=>v.id===id);if(!v)return notice('Refresh the list and try again.');
-  const {desc}=entryParts(v.note),open=v.day===state.today,cats=state.categories[v.type];
+  const {desc,log}=entryParts(v.note),open=v.day===state.today,cats=state.categories[v.type];
   dialog(v.type==='INCOME'?'Edit income':'Edit expense',field('date','Business day',v.day,'type="date" readonly')+select('cat','Category',cats.includes(v.category)?cats:[v.category,...cats],v.category)+
-    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',desc,'maxlength="300" required')+select('via','Method',methods,v.method)+(open?'':'<p>This shift is closed and its cash was counted, so only the category and description can be changed.</p>'),'Save changes',async()=>{
+    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',desc,'maxlength="300" required')+select('via','Method',methods,v.method)+(open?'':'<p>This shift is closed and its cash was counted, so only the category and description can be changed.</p>')+(log.length?entryNote(v).replace(/^<p>[^]*?<\/p>/,''):''),'Save changes',async()=>{
     await api('editEntry',{id,category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via'),old:[v.category,desc,v.amount,v.method]});
     delete cache.ledger;forgetReports();peek='';closeBox();ledger();notice('Entry updated.',null,true);
   });
+  $('content').insertAdjacentHTML('beforeend',btn('void','Void this entry','plain bad full',id));
   if(!open)$('amount').disabled=$('via').disabled=true;
 }
-function entry(type){
+function entry(type,v={}){
   const id=uuid();
-  dialog(type==='INCOME'?'Income':'Expense',field('date','Business day',state.today,'type="date" readonly')+select('cat','Category',state.categories[type])+
-    amountField('amount','Amount (₱)')+field('desc','Description','','maxlength="300" required')+select('via','Method',methods),'Record',async()=>{
+  dialog(type==='INCOME'?'Income':'Expense',field('date','Business day',state.today,'type="date" readonly')+select('cat','Category',state.categories[type],v.category)+
+    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',v.note,'maxlength="300" required')+select('via','Method',methods,v.method),'Record',async()=>{
     await api('entry',{id,type,day:val('date'),category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via')});
     delete cache.ledger;forgetReports();closeBox();ledger();
   });
@@ -677,9 +787,9 @@ function openDay(d){
 }
 function drawReport(){
   nav++;
-  if(!$('reportBody'))show('<h1>Reports</h1><div class="segment" id="periods"></div><div id="dayPick"></div><div id="reportBody"></div>');
+  if(!$('reportBody')){calOpen=false;show('<h1>Reports</h1><div class="segment" id="periods"></div><div id="dayPick"></div><div id="cashTools"></div><div id="reportBody"></div>')}
   $('periods').innerHTML=Object.entries(periods).map(([k,v])=>btn('period',v,period===k?'active':'',k)).join('');
-  pills();dayPicker();
+  pills();dayPicker();cashTools();
   report=null;const key=period,day=key==='day'?reportDay:'';
   return view('report.'+key+(day&&'.'+day),()=>loadReport(key,day),reportHTML,'reportBody');
 }
@@ -694,6 +804,33 @@ async function loadReport(key,day){
   if(key!=='day')return api('report',{period:key});
   const [r,b]=await Promise.all([api('report',{period:key}),api('balances').catch(e=>{if(expired(e))throw e;return null})]);
   return {...r,balances:b&&b.day===r.label?b.values:null};
+}
+/* ---------- Phiếu chốt và lịch lệch tiền trong báo cáo ---------- */
+let calOpen=false,calMonth='',calPick='';
+function cashTools(){
+  const box=$('cashTools');if(period!=='day'&&period!=='month'){box.innerHTML='';calOpen=false;return}
+  if(!box.firstChild)box.innerHTML='<div class="row cashrow">'+btn('slip',icon(1)+'Closing slip','grow')+'<button type="button" class="grow" data-act="cal" aria-controls="cal">'+icon(10)+'<span>Cash calendar</span></button></div><article class="cal" id="cal" hidden></article>';
+  box.querySelector('[data-act=slip]').dataset.val=reportDay;box.querySelector('[data-act=cal]').setAttribute('aria-expanded',calOpen);box.querySelector('[data-act=cal]').classList.toggle('active',calOpen);
+}
+function toggleCal(){
+  const box=$('cal');calOpen=!calOpen;cashTools();
+  if(!calOpen){const done=()=>{if(!calOpen)box.hidden=true};if(calm.matches)return done();box.animate([{height:box.offsetHeight+'px',opacity:1},{height:0,opacity:0,paddingTop:0,paddingBottom:0,marginBottom:0}],{duration:220,easing:'ease-in'}).onfinish=done;return}
+  calMonth=(reportDay||state.today).slice(0,7);calPick='';box.hidden=false;drawCal();
+}
+// Số tiền viết gọn cho vừa ô lịch và nút ghi nhanh. Số đầy đủ nằm ở dòng chi tiết.
+const tag=v=>'₱'+(v>=1e4?(v/1000).toLocaleString('en-PH',{maximumFractionDigits:1})+'k':v.toLocaleString('en-PH',{maximumFractionDigits:v>=100?0:2}));
+const signed=(v,f)=>(v<0?'−':v>0?'+':'')+f(Math.abs(v));
+async function drawCal(){
+  const m=calMonth,key='report.gaps.'+m,box=$('cal');if(!cache[key])box.innerHTML='<div class="sk"><i></i><i></i><i></i><i></i></div>';
+  let days;try{days=cache[key]||(cache[key]=await api('gaps',{month:m}))}catch(e){if(expired(e))return fail(e);if(box.isConnected)box.innerHTML='<p class="bad">'+esc(plain(e))+'</p>';return}
+  if(!box.isConnected||m!==calMonth||!calOpen)return;
+  const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate(),lead=(new Date(Date.UTC(y,mo-1,1)).getUTCDay()+6)%7,all=Object.values(days).filter(v=>v.gap!==null),less=all.filter(v=>v.gap<0),more=all.filter(v=>v.gap>0),sum=a=>php(a.reduce((s,v)=>s+v.gap,0));
+  const move=(d,t,x)=>'<button type="button" data-act="calMove" data-val="'+d+'" aria-label="'+t+'" '+(x?'disabled':'')+'>'+(d<0?'‹':'›')+'</button>',v=days[calPick];
+  box.innerHTML='<div class="row"><h3 class="grow">Cash, '+pad(mo)+'/'+y+'</h3>'+move(-1,'Previous month')+move(1,'Next month',m>=state.today.slice(0,7))+'</div>'+
+    '<div class="calsum"><span class="same">Match '+(all.length-less.length-more.length)+'</span><span class="less">Short '+less.length+(less.length?' · '+signed(sum(less),tag):'')+'</span><span class="more">Over '+more.length+(more.length?' · '+signed(sum(more),tag):'')+'</span></div>'+
+    '<div class="days">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(d=>'<small>'+d+'</small>').join('')+'<i></i>'.repeat(lead)+Array.from({length:n},(_,i)=>{
+      const d=m+'-'+pad(i+1),v=days[d],g=v?.gap;return '<button type="button" data-act="calDay" data-val="'+d+'" class="'+(!v||g===null?'none':g<0?'less':g>0?'more':'same')+(d===calPick?' active':'')+'" '+(v?'':'disabled')+'><b>'+(i+1)+'</b><span>'+(!v?'':g===null?'?':g?signed(g,tag):'✓')+'</span></button>'}).join('')+'</div>'+
+    '<div class="calsay">'+(v?'<b>'+vn(calPick)+'</b>'+(v.counted===null?'':pair('Counted',money(v.counted)))+(v.need===null?'<small>The opening cash was not entered, so there is nothing to compare.</small>':pair('Expected',money(v.need)))+(v.gap===null?'':pair('Cash difference',v.gap?signed(v.gap,money):'Matches',v.gap?'bad':'good'))+(v.bank?pair('Bank difference',signed(v.bank,money),'bad'):'')+(v.why?'<p>'+esc(v.why)+'</p>':'')+'<div class="row">'+btn('slip','See slip','grow',calPick)+btn('reportDay','Day report','grow',calPick)+'</div>':'<small>Tap a day for details.</small>')+'</div>';
 }
 /* ---------- Biểu đồ trong báo cáo ---------- */
 // Tính từ các dòng bán hàng có sẵn trong báo cáo, tổng các cột bằng doanh số POS gốc. Không gọi thêm máy chủ.
@@ -737,18 +874,19 @@ function reportHTML(r){
     '</article>'+balancePanel(r)+'<div class="row">'+sheetLink()+btn('csv','Export CSV','primary grow')+'</div>';
   watchGraph();
 }
+// Báo cáo chỉ nhập tiền đầu ngày. Tiền cuối ngày được điền lúc chốt ca.
 function balancePanel(r){
+  const head='<h2>Cash count</h2>';
   if(period!=='day')return '';
-  if(r.past&&(!r.balances||r.balances.every(v=>v===null)))return '<h2>Cash count</h2><article><small>No balances were saved for this day.</small></article>';
-  if(!r.balances)return '<h2>Cash count</h2><article><small>Balances could not be loaded. Reopen Reports to try again.</small></article>';
-  const a=r.balances,show=v=>v===null?'—':money(v);
-  return '<h2>Cash count</h2><small>Each amount can be saved only once. Difference = actual closing − expected.</small>'+methods.map((name,k)=>{
-    const entry=(i,label)=>a[i]===null&&r.past?pair(label,'—'):a[i]===null?'<div class="row"><span class="grow">'+label+'</span>'+btn('enterBalance','Enter amount','',i)+'</div>':pair(label,money(a[i]));
-    return '<article><h3>'+name+'</h3>'+entry(k,'Opening balance')+pair('Income − expenses this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+entry(k+2,'Actual closing')+pair('Difference',(a[k+8]>0?'+':'')+show(a[k+8]))+'</article>';
-  }).join('');
+  if(r.past&&(!r.balances||r.balances.every(v=>v===null)))return head+'<article><small>No balances were saved for this day.</small></article>';
+  if(!r.balances)return head+'<article><small>Balances could not be loaded. Reopen Reports to try again.</small></article>';
+  const a=r.balances,show=v=>v===null?'—':money(v),live=!r.past&&!shut();
+  return head+(live?'<small>Enter the opening amounts here, each once. The closing amounts are filled in when you close the shift.</small>':'')+methods.map((name,k)=>
+    '<article><h3>'+name+'</h3>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k])))+pair('Income − expenses this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
+      pair('Actual closing',a[k+2]===null&&live?'<small>Filled when closing</small>':show(a[k+2]))+pair('Difference',a[k+8]?signed(a[k+8],money):a[k+8]===0?'Matches':'—',a[k+8]?'bad':'')+'</article>').join('');
 }
 function enterBalance(v){
-  const index=Number(v),day=report.label,label=['Opening cash','Opening bank balance','Closing cash','Closing bank balance'][index];
+  const index=Number(v),day=report.label,label=['Opening cash','Opening bank balance'][index];
   dialog(label,amountField('saldo','Amount (₱) · '+vn(day))+'<p>You cannot change this after saving.</p>','Check and save',async()=>{
     const amount=number('saldo');
     if(!Number.isFinite(amount)||amount<0||amount>=1e12)throw Error('Enter an amount of 0 or more, with up to 2 decimals.');
@@ -774,6 +912,7 @@ function settings(){
       saveState();$('shop').textContent=state.settings.name;closeBox();notice('Settings saved.',null,true);
     });
   $('content').insertAdjacentHTML('beforeend',themeRow()+'<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
+  if(shut()){const f=$('content').querySelector('form');f.inert=true;f.lastElementChild.remove()}
   pills();
 }
 function newPin(){
@@ -819,7 +958,7 @@ const waited=at=>{const m=minutes(at);return m<1?'Just now':m<60?m+' min':Math.f
 const shortNo=o=>o.no?'#'+esc(o.no.split('-').pop()):'New';
 const tickMark='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.4"/></svg>';
 function making(){
-  const box=$('making');if(!box||!state||leaving)return;
+  const box=$('making');if(!box||!state||leaving||shut())return;
   const all=tickets(),open=all.filter(o=>!o.made),done=all.filter(o=>o.made).reverse(),shown=box.querySelector('details')?.open,extra=Math.max(0,(board?.doneCount||0)-(board?.done.length||0));
   const html='<div class="row"><h2 class="grow">In progress</h2><span class="count">'+open.length+'</span></div>'+
     (open.length?'<div class="jobs">'+open.map(o=>`<article class="job ${seen&&!seen.has(o.id)?'fresh':''} ${minutes(o.at)>=LATE[1]?'late':''}" style="${ring(o.at)}" data-job="${esc(o.id)}"><div class="grow"><div class="top"><b>${shortNo(o)}</b><small>${esc(o.type)}</small><small class="wait">${waited(o.at)}</small></div>${o.customer?'<div class="who">'+esc(o.customer)+'</div>':''}${o.changed?'<span class="badge">Order changed</span>':''}<ul>${o.items.map(v=>`<li><b>${Number(v.qty)}</b><span>${esc(v.name)}${v.pref&&v.pref!=='Iced'?'<small>'+esc(v.pref)+'</small>':''}</span></li>`).join('')}</ul></div><button type="button" class="tick" data-act="madeIt" data-val="${esc(o.id)}" aria-label="Mark order ${shortNo(o)} done">${tickMark}</button></article>`).join('')+'</div>':
@@ -842,7 +981,7 @@ function markJob(id,done){
 }
 // Gửi dấu tích ở nền, không chặn màn hình. Lỗi mạng thì giữ lại, lần sau gửi tiếp.
 async function sendTicks(){
-  if(ticking||!auth||!state)return;ticking=true;
+  if(ticking||!auth||!state||shut())return;ticking=true;
   try{
     for(;;){
       const all=ticks(),old=Object.keys(all).filter(k=>Date.now()-all[k].at>864e5);
@@ -858,7 +997,7 @@ async function sendTicks(){
 // Hỏi máy chủ có gì mới không. Câu hỏi này rất nhẹ, chỉ tải lại danh sách khi có thay đổi.
 async function watchBoard(now=false){
   if(watching&&now)again=true;
-  if(!auth||!state||watching||document.hidden||!now&&Date.now()-watchAt<4000)return;
+  if(!auth||!state||shut()||watching||document.hidden||!now&&Date.now()-watchAt<4000)return;
   const active=state;watching=true;again=false;watchAt=Date.now();
   try{
     if(!now&&board?.rev&&await rpc('pulse',board.rev))return;
@@ -869,7 +1008,7 @@ async function watchBoard(now=false){
   }catch(e){if(state===active&&expired(e))fail(e)}
   finally{watching=false;if(again&&state)watchBoard(true)}
 }
-setInterval(()=>{if(!state||document.hidden)return;if(!selling&&tab===0){making();watchBoard()}if(Object.values(ticks()).some(t=>!t.sent))sendTicks()},15000);
+setInterval(()=>{if(!state||document.hidden)return;if(shut()){if(Date.now()-shutAt>120000&&!busy&&!$('modal').open)refreshShut();return}if(!selling&&tab===0){making();watchBoard()}if(Object.values(ticks()).some(t=>!t.sent))sendTicks()},15000);
 
 /* ---------- Hôm nay ---------- */
 // Dùng lại danh sách hóa đơn đã tải sẵn. Doanh thu được che, chỉ hỏi máy chủ khi có người chạm vào.
@@ -968,6 +1107,7 @@ async function freshen(){
     if(tab===3)return await ledger();
     if(tab===4)return await drawReport();
     if(tab===2){const m=await api('menu');if(state!==active)return;state.menu=m;saveState();if(id===nav){filters();products()}return true}
+    if(shut())await refreshState();if(state!==active)return;
     const r=await api('orderPage',{prior:false,q:'',day:'',page:0});if(state!==active)return;
     cache.orders=stamp(r);notePrior(r.prior);state.today=r.today;peek='';today();await watchBoard(true);return true;
   }catch(e){if(state===active)fail(e)}
@@ -998,7 +1138,7 @@ function setTheme(v){store('theme',v);applyTheme();if($('themeRow')){$('themeRow
 /* ---------- Thao tác ---------- */
 const jobOf=key=>queue().find(j=>j.data.key===key);
 const actions={
-  key:press,tab:v=>go(+v),close:closeBox,settings,closing,pin:newPin,hide:async()=>{try{await rpc('logout',auth.token)}catch(e){if(!expired(e)&&!e.network)throw e}lockLocal()},
+  key:press,tab:v=>go(+v),close:closeBox,settings,closing:()=>shut()?actions.hide():closing(),pin:newPin,hide:async()=>{try{await rpc('logout',auth.token)}catch(e){if(!expired(e)&&!e.network)throw e}lockLocal()},
   newOrder:async()=>{if(attempt)return go(0,true);if((cart.version||cart.items.length)&&!await ask('Discard changes and start a new order?','Discard'))return;cart=blank();persist();go(0,true)},
   resume:()=>go(0,true),chooseOrder:()=>go(1),priorOrders:()=>go(1,false,true),
   reload:()=>tab===1?loadOrders(pageNo):tab===3?void ledger():void drawReport(),
@@ -1032,6 +1172,11 @@ const actions={
   },
   edit,manageCats,newCat:()=>catForm(''),renameCat:catForm,
   removeCat:async name=>{const n=state.menu.filter(v=>v.category===name).length;if(await ask('Delete category '+name+' and '+n+' items from the menu?','Delete',true))await changeCat('remove',name,'')},
+  startShift,closeCount,goUnpaid:()=>{closeBox();nextFilter='UNPAID';go(1)},
+  slip:async day=>showSlips(await api('slip',day?{day}:{})),cal:toggleCal,calMove:v=>{const [y,m]=calMonth.split('-').map(Number);calMonth=new Date(Date.UTC(y,m-1+Number(v),1)).toISOString().slice(0,7);calPick='';drawCal()},calDay:d=>{calPick=calPick===d?'':d;drawCal()},
+  seeBill:()=>showReceipt(big),nextOrder:()=>{closeBox();if(!selling)go(0,true)},
+  billFilter:v=>{billFilter=v;for(const b of $('billFilter').children)b.classList.toggle('active',b.dataset.val===v);loadOrders()},
+  moreDays:()=>{ledgerDays+=14;ledger()},quickEntry:i=>{const v=repeats(cache.ledger||[])[i];if(v){entry('EXPENSE',v);$('amount').select()}},
   entry,period:v=>{period=v;drawReport()},reportDay:v=>openDay(v||state.today),enterBalance,csv,
   showQueue,sendNow:async()=>{tries=0;await flush();if(state)showQueue()},
   dropJob:async key=>{const j=jobOf(key);if(j&&await ask((j.action==='pay'?'This order was already paid by the customer. ':'')+'Discard order '+money(j.data.total)+'?','Discard',true)){patchJob(key,null);syncPill();showQueue()}},
@@ -1043,9 +1188,9 @@ const actions={
   },
   peek:showSales,madeIt:id=>markJob(id,true),remake:id=>markJob(id,false),theme:setTheme,install:installApp
 };
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>actions[b.dataset.act](b.dataset.val),b)});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>shut()&&LOCKED.has(b.dataset.act)?notice(shutText):actions[b.dataset.act](b.dataset.val),b)});
 document.addEventListener('keydown',e=>{if(!$('lock').hidden&&!$('modal').open&&!busy){if(/^\d$/.test(e.key))run(()=>press(e.key));else if(e.key==='Backspace')press('del')}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkExpiry();if(state){flush();priorBanner();sendTicks();watchBoard()}navigator.serviceWorker?.getRegistration().then(r=>r?.update()).catch(()=>{})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkExpiry();if(shut())refreshShut();if(state){flush();priorBanner();sendTicks();watchBoard()}navigator.serviceWorker?.getRegistration().then(r=>r?.update()).catch(()=>{})});
 addEventListener('online',()=>{offline=false;tries=0;syncPill();flush();sendTicks();watchBoard()});
 addEventListener('offline',()=>{offline=true;syncPill()});
 $('modal').oncancel=e=>{e.preventDefault();if(!busy)closeBox()};

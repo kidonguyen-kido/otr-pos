@@ -4,9 +4,24 @@
 function doGet(){
   return ContentService.createTextOutput('The web version is closed. Please use the app: https://kidonguyen-kido.github.io/otr-pos/');
 }
+const G={open:'Open',auto:'Auto-closed',closed:'Closed',orders:'Orders',items:'Order_Items',daily:'Daily_Reports',customer:true,color:'#2b64cd',
+  slip:'Closing slip',slipNote:'Written by the app when the shift is closed, and read back to show the slip. Do not edit by hand.',
+  viewOnly:'The register is closed, view only. To sell again, update the app and tap Reopen shift.',newShift:'SESSION: The shift has changed. Enter the PIN to continue.',badCount:'Check the closing amounts.',needWhy:'The cash does not match. Enter a reason.',
+  money:n=>(n<0?'−':'')+'₱'+Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),
+  t:{day:'Business day',open:'Opened',close:'Closed',again:'Reopened',before:'Closed before at',count:'Paid receipts',gross:'Gross sales',pos:'POS sales',outside:'Outside POS sales',sales:'Total sales',income:'Other income',refund:'Refunds',expense:'Expenses',netCash:'Net cash',netBank:'Net transfers',unpaid:'Outstanding',
+    openCash:'Opening cash',expCash:'Expected cash',cash:'Counted cash',gapCash:'Cash difference',why:'Reason',openBank:'Opening bank balance',expBank:'Expected bank balance',bank:'Closing bank balance',gapBank:'Bank difference',same:'Matches'}};
 const REMOTE={
-  openCounter:pin=>openCounter(pin),
+  openCounter:pin=>{
+    const session=unlock_(pin);
+    return {session,data:init_(session.token)};
+  },
   api:(token,action,data)=>{
+    if(viewing_())viewPatch_(action);
+    if(action==='init')return init_(token);
+    if(action==='orderPage'&&data&&(data.f||data.q))return findOrders_(token,data);
+    if(action==='slip')return through_(token,db=>slip_(db,data||{}));
+    if(action==='gaps')return through_(token,db=>gaps_(db,data||{}));
+    if(action==='closeInfo')return closeInfo_(token);
     if(action==='report'&&data&&data.day)return dayReport_(token,data);
     if(action==='making')return making_(token);
     if(action==='made')return made_(token,data);
@@ -15,7 +30,8 @@ const REMOTE={
     try{return api(token,action,data)}finally{pulse_()}
   },
   pulse:rev=>typeof rev==='string'&&CacheService.getScriptCache().get('pulse')===rev,
-  closeShift:(token,pin,expected)=>closeShift(token,pin,expected),
+  closeShift:(token,pin,expected,count)=>closeCounter_(token,pin,expected,count),
+  startShift:(token,pin)=>startShift_(token,pin),
   changePin:(token,oldPin,newPin)=>changePin(token,oldPin,newPin),
   logout:token=>logout(token)
 };
@@ -55,7 +71,7 @@ function making_(token){
   const rev=CacheService.getScriptCache().get('pulse')||pulse_(),before=p.getProperty('salesRevision');
   if(p.getProperty('redo'))throw Error('OTR_READ_AGAIN');
   const db=SpreadsheetApp.openById(p.getProperty('db')),shifts=sheet_(db,SHIFT_TAB),row=shifts.getRange(shifts.getLastRow(),1,1,5).getValues()[0];
-  check_(row[4]==='Open'&&row[0]===login.shift,'SESSION: Shift closed.');
+  check_((viewRow_||row[4]==='Open')&&row[0]===login.shift,'SESSION: Shift closed.');
   const day=fmt_(row[2]),days=new Map(),dayOf=d=>{const k=+d;if(!days.has(k))days.set(k,fmt_(d));return days.get(k)};
   const today=rows_(db,'Orders').filter(r=>r[14]==='COMMITTED'&&r[13]!=='CANCELLED'&&r[2] instanceof Date&&dayOf(r[2])===day);
   const live=today.filter(r=>r[13]!=='REFUNDED'&&+r[17]>=MAKING_FROM),marks=new Map(madeList_(p,login.shift).map((v,i)=>[v.slice(0,8),[v.slice(8),i]]));
@@ -78,6 +94,222 @@ function making_(token){
   }
   done.sort((a,b)=>b[0]-a[0]);
   return {rev,day,total:today.length,open:open.slice(-80),done:done.slice(0,12).map(v=>v[1]),doneCount:done.length};
+}
+// Giống unlock() trong Mã.gs, chỉ khác: ca của ngày bán hàng này đã chốt thì chỉ vào xem.
+function unlock_(pin){
+  return locked_(()=>{
+    verify_(pin);
+    const db=SpreadsheetApp.openById(props_().getProperty('db'));recover_(db);autoCloseIfDue_(db,new Date());
+    return login_(db);
+  });
+}
+function login_(db){
+  const p=props_(),shut=closedShift_(db),shift=shut||openShift_(db),now=Date.now(),token=uid_()+uid_();
+  if(shut)p.setProperty('viewShift',shut);else p.deleteProperty('viewShift');
+  const day=fmt_(new Date(now)),sessions=registerSessions_(p,shift,now);
+  const expires=+date_(fmt_(lastShift_(db).row[2]))+26*3600000;
+  check_(expires>now,'SESSION: Shift closed.');
+  // Tối đa MAX_DEVICES máy: máy lâu không dùng nhất phải nhập lại PIN.
+  const cache=CacheService.getScriptCache(),seen={};
+  if(sessions.length>=MAX_DEVICES)try{Object.assign(seen,cache.getAll(sessions.map(v=>'seen.'+v.digest)))}catch(e){}
+  const used=v=>Number(seen['seen.'+v.digest])||v.at||0;
+  sessions.sort((a,b)=>used(b)-used(a));
+  sessions.splice(MAX_DEVICES-1).forEach(v=>{try{cache.put('out.'+v.digest,'1',21600)}catch(e){}});
+  sessions.push({digest:hash_(shift+':'+token),expires,at:now});
+  p.setProperties({session:JSON.stringify(sessions),sessionShift:shift});
+  return {token,day,expires,now};
+}
+function forget_(token){const {sessions,index}=session_(token);sessions.splice(index,1);props_().setProperty('session',JSON.stringify(sessions))}
+// ----- Quầy đã đóng, phiếu chốt ca, tiền cuối ngày -----
+// Chốt ca xong, đăng nhập lại chỉ để xem: thuộc tính viewShift giữ mã ca đã chốt đang được xem. Mọi thao tác ghi bị chặn.
+// Phiếu chốt nằm ở cột G.slip của trang ngày bán hàng, mỗi dòng là "Nhãn: giá trị".
+const VIEW_ACTIONS=['init','menu','categoryList','request','priorDue','orderPage','preview','detail','ledger','report','balances','making','slip','gaps'];
+let viewRow_=null;
+function viewing_(){const p=props_(),v=p.getProperty('viewShift');return !!v&&v===p.getProperty('sessionShift')}
+// Trước 02:00 vẫn là ngày bán hàng hôm trước.
+function bizDay_(){return fmt_(new Date(Date.now()-2*3600000))}
+function lastShift_(db){const s=sheet_(db,SHIFT_TAB),last=s.getLastRow();return {s,last,row:last>1?s.getRange(last,1,1,5).getValues()[0]:null}}
+// Mã ca đã chốt nếu lần đăng nhập này chỉ để xem. Sang ngày bán hàng mới thì đăng nhập vẫn mở ca như trước.
+function closedShift_(db){
+  const {row}=lastShift_(db);
+  return row&&row[4]!==G.open&&row[2] instanceof Date&&fmt_(row[2])>=bizDay_()?row[0]:'';
+}
+// Cho các hàm đọc của Mã.gs chạy trên ca đã chốt, chỉ có hiệu lực trong lần gọi này.
+function viewPatch_(action){
+  check_(VIEW_ACTIONS.includes(action),G.viewOnly);
+  const p=props_(),db=SpreadsheetApp.openById(p.getProperty('db')),{row}=lastShift_(db);
+  check_(row&&row[0]===p.getProperty('sessionShift')&&row[4]!==G.open,G.newShift);
+  viewRow_=row;const day=fmt_(row[2]),open=[row[0],row[1],row[2],'',G.open];
+  saleDay_=()=>day;balances_=savedBalances_;autoCloseIfDue_=(d,now,info)=>{if(info)info.row=open;return false};
+  viewApi_(db,open);
+}
+function closedInfo_(){
+  if(!viewRow_)return null;
+  const [,,open,end,status]=viewRow_;
+  return {day:fmt_(open),time:end instanceof Date?fmt_(end,'HH:mm'):'',auto:status===G.auto,same:fmt_(open)>=bizDay_()};
+}
+function init_(token){if(!viewRow_&&viewing_())viewPatch_('init');return {...api(token,'init'),closed:closedInfo_()}}
+// Mở ca từ màn hình quầy đã đóng. Cùng ngày bán hàng thì mở lại đúng ca vừa chốt và phải nhập PIN.
+function startShift_(token,pin){
+  const session=locked_(()=>{
+    session_(token);
+    const p=props_(),db=SpreadsheetApp.openById(p.getProperty('db')),{s,last,row}=lastShift_(db);
+    check_(viewing_()&&row&&row[0]===p.getProperty('sessionShift')&&row[4]!==G.open,G.newShift);
+    recover_(db);
+    if(fmt_(row[2])>=bizDay_()){verify_(pin);reopen_(db,s,last,row)}
+    forget_(token);
+    return login_(db);
+  });
+  return {session,data:init_(session.token)};
+}
+function reopen_(db,s,last,row){
+  const now=fmt_(new Date(),'HH:mm dd/MM/yyyy'),day=fmt_(row[2]),p=props_(),cell=s.getRange(last,4),c=slipColumn_(s),old=String(s.getRange(last,c).getValue());
+  cell.setNote([cell.getNote(),G.t.close+' '+(row[3] instanceof Date?fmt_(row[3],'HH:mm dd/MM'):'')+', '+G.t.again+' '+now].filter(Boolean).join('\n'));
+  // Tiền cuối ngày được đếm lại ở lần chốt sau. Số cũ vẫn nằm trong phiếu.
+  const key='balance.'+day,b=JSON.parse(p.getProperty(key)||'[null,null,null,null]'),d=dailyRow_(db,day);
+  b[2]=b[3]=null;p.setProperty(key,JSON.stringify(b));
+  if(d)d.s.getRange(d.i,11,1,2).setValues([['','']]);
+  putSlip_(s,last,c,G.t.again+': '+now+(old?'\n'+old:''));
+  s.getRange(last,4,1,20).setValues([['',G.open,...shiftLine_(last)]]);SpreadsheetApp.flush();
+}
+function dailyRow_(db,day){
+  const s=sheet_(db,G.daily),n=s.getLastRow()-1;if(n<1)return null;
+  const i=s.getRange(2,1,n,1).getValues().findIndex(r=>r[0] instanceof Date&&fmt_(r[0])===day);
+  return i<0?null:{s,i:i+2};
+}
+// Đọc mỗi bảng một lần trong lần gọi này. Chỉ dùng khi không còn ghi vào đơn và thu chi nữa.
+function memo_(){const read=rows_,m={};rows_=(db,n)=>m[n]||(m[n]=read(db,n))}
+// Mượn đường 'void' của api để giữ nguyên các bước kiểm tra phiên, khóa ghi và ca bán hàng.
+function through_(token,fn){void_=db=>fn(db);return api(token,'void')}
+function closeInfo_(token){return through_(token,db=>{memo_();return shiftInfo_(db,currentShift_(db))})}
+function shiftInfo_(db,c){const day=saleDay_(db);return {...c.preview,balances:balances_(db,day),review:review_(db,day)}}
+// Bill cần xem lại trước khi chốt: chưa thu, đã hoàn, giảm từ 20% trở lên.
+function review_(db,day){
+  const out={unpaid:[],refunded:[],cut:[],prior:{count:0,amount:0}},revs=revisions_(db),days=new Map();
+  const dayOf=d=>{const k=+d;if(!days.has(k))days.set(k,fmt_(d));return days.get(k)};
+  for(const r of rows_(db,G.orders)){
+    if(r[14]!=='COMMITTED'||r[13]==='CANCELLED'||!(r[2] instanceof Date))continue;
+    const d=dayOf(r[2]);if(r[13]==='UNPAID'&&d<day){out.prior.count++;out.prior.amount+=r[9]}
+    if(d!==day)continue;
+    const o=latest_(summary_(r),revs),v={id:o.id,no:o.no,time:o.time,total:o.total,discount:o.discount,customer:o.customer||''};
+    if(r[13]==='UNPAID')out.unpaid.push(v);else if(r[13]==='REFUNDED')out.refunded.push(v);
+    if(r[13]!=='REFUNDED'&&o.subtotal>0&&o.discount/o.subtotal>=0.2)out.cut.push(v);
+  }
+  out.prior.amount=cents_(out.prior.amount);return out;
+}
+function cents_(v){return Math.round(v*100)/100}
+function closeCounter_(token,pin,expected,count){return locked_(()=>{
+  session_(token);check_(!viewing_(),G.viewOnly);verify_(pin);
+  const p=props_(),db=SpreadsheetApp.openById(p.getProperty('db'));
+  recover_(db);check_(!autoCloseIfDue_(db,new Date()),G.newShift);memo_();
+  const c=currentShift_(db),{sheet,last,now,totals,preview}=c;
+  if(JSON.stringify(expected)!==JSON.stringify(totals))return {changed:shiftInfo_(db,c)};
+  const day=saleDay_(db),row=sheet.getRange(last,1,1,5).getValues()[0];
+  let b=balances_(db,day),why='';
+  if(count){
+    const has=v=>v!==null&&v!==undefined;
+    check_(validBalance_(count.cash)&&[count.bank,count.openCash,count.openBank].every(v=>!has(v)||validBalance_(v)),G.badCount);
+    const key='balance.'+day,a=JSON.parse(p.getProperty(key)||'[null,null,null,null]');
+    if(b[0]===null&&has(count.openCash))a[0]=cents_(count.openCash);
+    if(b[1]===null&&has(count.openBank))a[1]=cents_(count.openBank);
+    const open=b[0]===null?a[0]:b[0];why=str_(count.why||'',150).replace(/\s+/g,' ');
+    check_(open===null||!has(open)||why||cents_(count.cash-open-b[4])===0,G.needWhy);
+    a[2]=cents_(count.cash);a[3]=has(count.bank)?cents_(count.bank):null;
+    // Ô trống phải xóa trong bảng trước, nếu không syncBalances_ sẽ lấy lại số cũ.
+    if(a[3]===null){const d=dailyRow_(db,day);d.s.getRange(d.i,12).setValue('')}
+    p.setProperty(key,JSON.stringify(a));b=balances_(db,day);
+  }
+  const col=slipColumn_(sheet),old=String(sheet.getRange(last,col).getValue());
+  const text=slipText_(row,now,preview,b,why,old);putSlip_(sheet,last,col,text);
+  p.deleteProperty('session');p.deleteProperty('appSessions');
+  sheet.getRange(last,4,1,20).setValues([[now,G.closed,...shiftLine_(last,totals)]]);SpreadsheetApp.flush();
+  return {time:fmt_(now,'HH:mm'),count:totals[0],net:totals[7],day,lines:slipLines_(text)};
+})}
+// Cột phiếu chốt nằm sau cột cuối đang dùng, tạo tiêu đề ở lần dùng đầu.
+function slipColumn_(s){
+  const n=s.getLastColumn(),i=s.getRange(1,1,1,n).getValues()[0].indexOf(G.slip);if(i>=0)return i+1;
+  const col=Math.max(23,n)+1,have=s.getMaxColumns();if(have<col)s.insertColumnsAfter(have,col-have);
+  s.getRange(1,col).setValue(G.slip).setBackground(G.color).setFontColor('#ffffff').setFontWeight('bold').setNote(G.slipNote);
+  s.setColumnWidth(col,340);return col;
+}
+// Phiếu dài hơn chục dòng: giữ hàng thấp như các hàng khác, bấm vào ô là đọc được cả phiếu.
+function putSlip_(s,row,col,text){s.getRange(row,col).setValue(text);s.setRowHeightsForced(row,1,21)}
+function slipLines_(text){return text.split('\n').filter(Boolean).map(v=>{const i=v.indexOf(': ');return i<0?[v,'']:[v.slice(0,i),v.slice(i+2)]})}
+function balanceText_(b,why){
+  const t=G.t,m=G.money,out=[],put=(k,v)=>{if(v!==null&&v!==undefined)out.push([k,m(v)])};
+  if(b&&b[2]!==null){put(t.openCash,b[0]);put(t.expCash,b[6]);put(t.cash,b[2]);if(b[8]!==null)out.push([t.gapCash,b[8]?(b[8]>0?'+':'')+m(b[8]):t.same])}
+  if(why)out.push([t.why,why]);
+  if(b&&b[3]!==null){put(t.openBank,b[1]);put(t.expBank,b[7]);put(t.bank,b[3]);if(b[9]!==null)out.push([t.gapBank,b[9]?(b[9]>0?'+':'')+m(b[9]):t.same])}
+  return out;
+}
+function slipText_(row,now,p,b,why,old){
+  const t=G.t,m=G.money,[,,income,refund,expense,cash,bank,,unpaid]=p.totals,a=[
+    [t.day,fmt_(row[2],'dd/MM/yyyy')],[t.open,fmt_(row[2],'HH:mm dd/MM/yyyy')],[t.close,fmt_(now,'HH:mm dd/MM/yyyy')],
+    [t.count,String(p.dayCount)],[t.pos,m(p.posRevenue)],[t.outside,m(p.dayOutside)],[t.sales,m(cents_(p.posRevenue+p.dayOutside))],
+    [t.income,m(cents_(income-p.outsideRevenue-p.extraRevenue))],[t.refund,m(refund)],[t.expense,m(expense)],[t.netCash,m(cash)],[t.netBank,m(bank)],[t.unpaid,m(unpaid)],...balanceText_(b,why)];
+  // Ca được mở lại rồi chốt lần nữa: giữ giờ và số tiền đếm của lần chốt trước.
+  const was=slipLines_(old),last=was.find(v=>v[0]===t.close);
+  if(last){const c=was.find(v=>v[0]===t.cash),more=was.filter(v=>v[0]===t.before).map(v=>v[1]);a.push([t.before,[last[1]+(c?' · '+t.cash.toLowerCase()+' '+c[1]:''),...more].join(' | ')])}
+  return a.map(v=>v.join(': ')).join('\n');
+}
+// Phiếu của một ngày. Không gửi ngày thì lấy ngày đã chốt gần nhất. Ca cũ hoặc ca tự đóng chưa có phiếu thì lập từ số liệu trong bảng.
+function slip_(db,x){
+  if(x.day)date_(x.day);
+  const s=sheet_(db,SHIFT_TAB),n=s.getLastRow()-1,none={day:x.day||'',prev:'',next:'',slips:[]};if(n<1)return none;
+  const width=s.getLastColumn(),rows=s.getRange(2,1,n,width).getValues(),at=s.getRange(1,1,1,width).getValues()[0].indexOf(G.slip);
+  const shut=rows.filter(r=>r[4]!==G.open&&r[2] instanceof Date&&r[3] instanceof Date).map(r=>[fmt_(r[2]),r]),days=[...new Set(shut.map(v=>v[0]))].sort();
+  const day=x.day||days[days.length-1]||'',t=G.t,m=G.money,num=v=>typeof v==='number'?m(v):'—';
+  const list=shut.filter(v=>v[0]===day).map(v=>v[1]);
+  return {day,prev:days.filter(d=>d<day).pop()||'',next:days.find(d=>d>day)||'',slips:list.map((r,i)=>{
+    const text=at<0?'':String(r[at]),auto=r[4]===G.auto;if(text)return {auto,made:false,lines:slipLines_(text)};
+    return {auto,made:true,lines:[[t.day,fmt_(r[2],'dd/MM/yyyy')],[t.open,fmt_(r[2],'HH:mm dd/MM/yyyy')],[t.close,fmt_(r[3],'HH:mm dd/MM/yyyy')],[t.count,String(r[14])],[t.gross,num(r[15])],[t.income,num(r[16])],[t.refund,num(r[17])],[t.expense,num(r[18])],[t.netCash,num(r[19])],[t.netBank,num(r[20])],[t.unpaid,num(r[22])],...(i===list.length-1?balanceText_(savedBalances_(db,day),''):[])]};
+  })};
+}
+// Lệch tiền từng ngày trong tháng, chỉ những ngày đã nhập tiền cuối ngày.
+function gaps_(db,x){
+  check_(/^\d{4}-\d\d$/.test(x.month));
+  const s=sheet_(db,G.daily),n=s.getLastRow()-1,days={};if(n<1)return days;
+  const num=v=>typeof v==='number'?v:null;
+  for(const r of s.getRange(2,1,n,18).getValues()){
+    if(!(r[0] instanceof Date))continue;const day=fmt_(r[0]);if(day.slice(0,7)!==x.month||num(r[10])===null&&num(r[11])===null)continue;
+    days[day]={counted:num(r[10]),need:num(r[14]),gap:num(r[16]),bank:num(r[17]),why:''};
+  }
+  const t=sheet_(db,SHIFT_TAB),k=t.getLastRow()-1,at=k<1?-1:t.getRange(1,1,1,t.getLastColumn()).getValues()[0].indexOf(G.slip);
+  if(at>=0){const open=t.getRange(2,3,k,1).getValues();t.getRange(2,at+1,k,1).getValues().forEach(([v],i)=>{const d=v&&open[i][0] instanceof Date&&days[fmt_(open[i][0])],w=d&&slipLines_(String(v)).find(a=>a[0]===G.t.why);if(w)d.why=w[1]})}
+  return days;
+}
+// Tìm và lọc hóa đơn trên máy chủ, vì danh sách chỉ tải từng trang 30 bill.
+function plain_(v){return String(v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d')}
+function findOrders_(token,x){
+  const base=orderPage_;
+  orderPage_=(db,x,shift)=>{
+    const f=x.f||'',q=plain_(str_(x.q||'',60)).trim();if(!f&&!q)return base(db,x,shift);
+    check_(['','UNPAID','REFUNDED','cash','bank'].includes(f));if(x.day)date_(x.day);
+    memo_();const read=rows_,today=shiftDate_(shift),day=x.day||today,all=read(db,G.orders),days=new Map(),prior={count:0,amount:0};
+    const dayOf=d=>{const k=+d;if(!days.has(k))days.set(k,fmt_(d));return days.get(k)};
+    const near=all.filter(r=>{
+      if(r[14]!=='COMMITTED'||r[13]==='CANCELLED')return false;
+      const old=r[13]==='UNPAID'&&dayOf(r[2])<today;if(old){prior.count++;prior.amount+=r[9]}
+      return x.prior?old:dayOf(r[2])===day;
+    });
+    const edited=new Map(revisions_(db).filter(r=>r[6]==='DONE').map(r=>[r[1],JSON.parse(r[5])])),names=new Map();
+    if(/[a-z]/.test(q)){
+      const ids=new Set(near.map(r=>r[0]));
+      for(const r of read(db,G.items))if(ids.has(r[1]))names.set(r[1],(names.get(r[1])||'')+'\n'+plain_(r[4]));
+      for(const [id,o] of edited)if(ids.has(id)&&o.items)names.set(id,o.items.map(v=>plain_(v.name)).join('\n'));
+    }
+    const has=r=>!q||plain_(r[1]).includes(q)||(names.get(r[0])||'').includes(q)||G.customer&&plain_((edited.get(r[0])||{}).customer??r[20]??'').includes(q);
+    const keep=near.filter(r=>(!f||(f==='cash'||f==='bank'?r[13]==='PAID'&&r[10]===(f==='cash'?CASH:BANK):r[13]===f))&&has(r));
+    rows_=(d,n)=>n===G.orders?keep:read(d,n);
+    const total=r=>{const o=edited.get(r[0]);return o&&typeof o.total==='number'?o.total:r[9]};
+    return {...base(db,{...x,q:''},shift),count:0,amount:0,prior:{count:prior.count,amount:cents_(prior.amount)},found:{n:keep.length,sum:cents_(keep.reduce((s,r)=>s+total(r),0))}};
+  };
+  return api(token,'orderPage',x);
+}
+// Quầy đã đóng thì không còn ai ghi, nên đọc thẳng, không cần khóa.
+function viewApi_(db,open){
+  saleDayForShift_=()=>fmt_(open[2]);
+  api=(token,action,data)=>{session_(token);return dispatchOTR_(db,action,data||{},{row:open})};
 }
 // Sửa một khoản thu chi đã ghi. Mượn đường 'entry' của api để giữ nguyên các bước kiểm tra phiên, khóa ghi và ca bán hàng.
 function editEntry_(token,x){

@@ -269,3 +269,33 @@ html[data-theme=dark] #filters button[style]:not(.active){background:color-mix(i
 html[data-theme=dark] .job:not(.made) button.tick{border-color:var(--line)}
 .job.late{border-color:var(--w)}.job.late .wait{color:var(--bad);font-weight:700}.job.late button.tick::before{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{opacity:.35}}
 @media(prefers-reduced-motion:reduce){.graph i,.art i,#toast .mk svg,#pull.load b i,.job.late button.tick::before{animation:none!important}}
+
+/* v1.2.0: chốt ca, phiếu chốt, lịch lệch tiền, tiền thừa cỡ lớn, lọc hóa đơn, thu chi theo ngày */
+:root{--okbg:#e0eedf;--badbg:#f8dfd8;--warnbg:#fbe6bf;--warn:#7a4b00}
+html[data-theme=dark]{--okbg:#1f3d2d;--badbg:#4d211c;--warnbg:#4a3713;--warn:#ffd995}
+.chiprow{display:flex;gap:8px;overflow-x:auto;margin:4px -16px 14px;padding:2px 16px;scrollbar-width:none}.chiprow::-webkit-scrollbar{display:none}.chiprow button{flex:none;border-radius:99px;min-height:44px;padding:8px 15px;font-size:15px}
+.chiprow .active{background:var(--fill);border-color:var(--fill);color:#fff8ea}
+.tip{display:block;margin:12px 0 4px}
+@media(max-width:600px){.tools.wide{flex-wrap:wrap}.tools.wide .search{flex:1 1 100%}.tools.wide label{flex:1}}
+.found{padding:12px 15px}
+.bigpay{margin:8px 0 14px;padding:26px 12px;border-radius:22px;text-align:center;background:var(--fill);color:#fff8ea;animation:rise .35s var(--out) both}.bigpay small{color:inherit;font-size:17px;font-weight:600}.bigpay strong{display:block;font:700 clamp(40px,13vw,64px)/1.15 Heading,system-ui,sans-serif;letter-spacing:-1px;white-space:nowrap}.bigpay.even{background:var(--okbg);color:var(--good)}.bigpay.even strong{font-size:clamp(34px,10.5vw,52px)}
+#content .row>.primary.grow{min-height:56px}
+.steps{display:flex;gap:6px;margin:2px 0 12px}.steps i{flex:1;height:6px;border-radius:9px;background:var(--soft)}.steps i.on{background:var(--brand)}
+.chk .pair{border-top:1px solid var(--line);margin-top:6px;padding-top:9px}.chk .badge.good{background:var(--okbg)}
+#content article h3{margin:0 0 4px;font-size:17px}
+.gap{display:flex;align-items:center;gap:12px;margin:10px 0 2px;padding:12px 16px;border-radius:16px}.gap span{flex:1}.gap strong{font-size:21px}
+.gap.same,.cal .same{background:var(--okbg);color:var(--good)}.gap.less,.cal .less{background:var(--badbg);color:var(--bad)}.gap.more,.cal .more{background:var(--warnbg);color:var(--warn)}
+.paper.slip .pair b{text-align:right;overflow-wrap:anywhere}.paper.slip+.paper.slip{margin-top:14px}
+#content .daypick b{text-align:center;font-size:18px}
+#cashTools{margin:10px 0 14px}#cashTools:empty{display:none}.cashrow button{padding:8px 10px;white-space:nowrap}.cashrow svg{width:20px;height:20px;flex:none}.cashrow .active{background:var(--fill);border-color:var(--fill);color:#fff8ea}
+.cal{overflow:hidden;margin:12px 0 0;animation:rise .3s var(--out) both}.cal h3{margin:0;font-size:18px}.cal>.row button{width:46px;padding:0;font-size:24px}.calsum{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.calsum span{padding:4px 11px;border-radius:99px;font-size:14px;font-weight:600}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:620px}.days small{text-align:center;font-size:12px}.days button{flex-direction:column;gap:0;min-height:52px;padding:4px 0;border-color:transparent;border-radius:11px;font-weight:600;line-height:1.2;color:var(--ink)}.days button b{font-size:15px}.days button span{font-size:clamp(10px,2.9vw,12.5px);white-space:nowrap}.days .none{background:none;color:var(--muted)}.days .active{outline:3px solid var(--brand);outline-offset:-1px}
+.calsay{margin-top:12px;max-width:620px}
+.dayset{margin-bottom:18px}.dayset h2{margin:6px 0}.dayset article{padding:2px 15px;margin:0}.line{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line)}.line:first-child{border:0}.line .grow{min-width:0}.line small{overflow-wrap:anywhere}.line>b{white-space:nowrap}.line button{padding:8px 6px 8px 10px}.line.void{opacity:.55}.line.void>b{text-decoration:line-through}.line .mark{flex:none}
+/* Quầy đã đóng */
+.sync.shut::before{background:#ffb09a;border-radius:2px}
+.shutcard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:20px;border-radius:24px}.shutcard h2{margin:0}.shutcard p{margin:4px 0}.shutcard .grow{flex:1 1 220px}.shutcard>.row{flex:1 1 100%;margin-top:8px}
+.sign{position:relative;padding-top:20px}.sign::before{content:"";position:absolute;left:50%;top:0;width:32px;height:32px;margin-left:-16px;border:2px solid var(--muted);border-width:2px 0 0 2px;transform:rotate(45deg)}.sign i{position:relative;display:block;padding:9px 13px;border-radius:12px;background:var(--fill);color:#fff8ea;font:700 17px/1.2 Heading,system-ui,sans-serif;transform-origin:50% -18px;animation:sway 3.6s ease-in-out infinite}@keyframes sway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+.shut :is([data-act=entry],[data-act=quickEntry],[data-act=editEntry],[data-act=edit],[data-act=manageCats],[data-act=deleteInvoice],[data-act=cancel],[data-act=reopen],[data-act=refund],[data-act=settlement],[data-act=dropJob],[data-act=fixJob]),.shut #quick{display:none}
+.shut .launch{grid-template-columns:1fr}.shut #today{grid-template:auto/1fr 1fr}
+@media(prefers-reduced-motion:reduce){.sign i,.bigpay,.cal{animation:none}}
