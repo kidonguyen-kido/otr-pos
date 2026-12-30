@@ -608,8 +608,30 @@ async function changeCat(op,name,target){await api('changeCategory',{op,name,tar
 function ledger(){
   nav++;show('<h1>Cash flow</h1><div class="row">'+btn('entry','＋ Income','grow','INCOME')+btn('entry','＋ Expense','primary grow','EXPENSE')+'</div><h2>Transaction history</h2><div id="results"></div>');
   return view('ledger',()=>api('ledger'),a=>{$('results').innerHTML=a.map(v=>`<article class="bill ${v.status==='VOID'?'void':''}">
-    ${pair('<b>'+esc(v.category)+'</b>',(v.type==='INCOME'?'+':'−')+money(v.amount),v.type==='INCOME'?'good':'bad')}<p>${esc(v.note)}</p>
-    <div class="row"><small class="grow">${vn(v.day)} · ${v.time} · ${esc(v.method)}</small>${v.status==='VOID'?'Voided':v.order&&v.type==='INCOME'?'Surcharge':v.type==='REFUND'?'Refund':btn('void','Void entry','plain bad',v.id)}</div></article>`).join('')||empty('No transactions.')},'results');
+    ${pair('<b>'+esc(v.category)+'</b>',(v.type==='INCOME'?'+':'−')+money(v.amount),v.type==='INCOME'?'good':'bad')}${entryNote(v)}
+    <div class="row"><small class="grow">${vn(v.day)} · ${v.time} · ${esc(v.method)}</small>${v.status==='VOID'?'Voided':v.order&&v.type==='INCOME'?'Surcharge':v.type==='REFUND'?'Refund':btn('editEntry','Edit','plain',v.id)+btn('void','Void entry','plain bad',v.id)}</div></article>`).join('')||empty('No transactions.')},'results');
+}
+// Máy chủ nối các lần sửa vào cuối mô tả: " [Edited ngày giờ • was: số tiền • phương thức • danh mục • mô tả]".
+function entryParts(note){
+  const [desc,...log]=String(note).split(/ (?=\[Edited \d{4}-\d\d-\d\d )/);
+  return {desc,log};
+}
+function entryNote(v){
+  const {desc,log}=entryParts(v.note);
+  return '<p>'+esc(desc)+'</p>'+log.map(s=>{
+    const m=s.match(/^\[Edited (\d{4}-\d\d-\d\d) (\d\d:\d\d)\S* • was: ([\d.]+) • ([\s\S]*?)\](?: (\[[^\d]+\d{4}-[\s\S]*\]))?$/);
+    return '<small class="was-entry">'+(m?'Edited '+vn(m[1])+' '+m[2]+' · before: '+money(+m[3])+' · '+esc(m[4].replace(/ • /g,' · '))+(m[5]?'<br>'+esc(m[5]):''):esc(s))+'</small>';
+  }).join('');
+}
+function editEntry(id){
+  const v=cache.ledger?.find(v=>v.id===id);if(!v)return notice('Refresh the list and try again.');
+  const {desc}=entryParts(v.note),open=v.day===state.today,cats=state.categories[v.type];
+  dialog(v.type==='INCOME'?'Edit income':'Edit expense',field('date','Business day',v.day,'type="date" readonly')+select('cat','Category',cats.includes(v.category)?cats:[v.category,...cats],v.category)+
+    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',desc,'maxlength="300" required')+select('via','Method',methods,v.method)+(open?'':'<p>This shift is closed and its cash was counted, so only the category and description can be changed.</p>'),'Save changes',async()=>{
+    await api('editEntry',{id,category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via'),old:[v.category,desc,v.amount,v.method]});
+    delete cache.ledger;forgetReports();peek='';closeBox();ledger();notice('Entry updated.');
+  });
+  if(!open)$('amount').disabled=$('via').disabled=true;
 }
 function entry(type){
   const id=uuid();
@@ -895,7 +917,7 @@ const actions={
     cart=blank();persist();delete cache.orders;go(1);if(o.pending)await settlement(o.pending);
   },
   orderPage:p=>{loadOrders(+p);window.scrollTo(0,0)},reopen,settlement,view:async id=>showReceipt(await api('detail',{id})),print:()=>window.print(),
-  refund:id=>reason('refund',id),void:id=>reason('void',id),
+  refund:id=>reason('refund',id),void:id=>reason('void',id),editEntry,
   cancel:async id=>{
     if(attempt?.data.id===id)return notice('Check the pending transaction first.');
     if(!await ask('Cancel unpaid order?','Cancel order',true))return;

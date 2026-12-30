@@ -10,6 +10,7 @@ const REMOTE={
     if(action==='report'&&data&&data.day)return dayReport_(token,data);
     if(action==='making')return making_(token);
     if(action==='made')return made_(token,data);
+    if(action==='editEntry')return editEntry_(token,data);
     if(!ORDER_WRITES.includes(action))return api(token,action,data);
     try{return api(token,action,data)}finally{pulse_()}
   },
@@ -77,6 +78,31 @@ function making_(token){
   }
   done.sort((a,b)=>b[0]-a[0]);
   return {rev,day,total:today.length,open:open.slice(-80),done:done.slice(0,12).map(v=>v[1]),doneCount:done.length};
+}
+// Sửa một khoản thu chi đã ghi. Mượn đường 'entry' của api để giữ nguyên các bước kiểm tra phiên, khóa ghi và ca bán hàng.
+function editEntry_(token,x){
+  entry_=editLine_;
+  return api(token,'entry',x);
+}
+// Nội dung trước khi sửa được nối vào cuối mô tả, giống cách ghi khi hủy. Ngày giờ và loại thu/chi không đổi.
+function editLine_(db,x){
+  const a=rows_(db,'Transactions'),i=a.findIndex(r=>r[0]===key_(x.id)),r=a[i];
+  check_(r&&!r[8]&&['INCOME','EXPENSE'].includes(r[3]),'This entry cannot be edited.');
+  check_(r[9]==='VALID','This entry was voided.');
+  const text=r[5] instanceof Date?r[5].toISOString():String(r[5]),cut=text.search(/ \[Edited \d{4}-\d\d-\d\d /),desc=cut<0?text:text.slice(0,cut);
+  const now=[r[4],desc,r[6],r[7]],next=[x.category,str_(x.note,300,true),amount_(x.amount,0.01),x.method];
+  if(JSON.stringify(now)===JSON.stringify(next))return true;
+  check_(JSON.stringify(x.old)===JSON.stringify(now),'This entry was changed on another device. Refresh and try again.');
+  check_((next[0]===now[0]||CATS[r[3]].includes(next[0]))&&[CASH,BANK].includes(next[3]),'Check the category and the method.');
+  if(next[2]!==now[2]||next[3]!==now[3]){
+    // Tiền của ca đã chốt đã được đếm và lưu lại, nên không đổi số tiền hay phương thức nữa.
+    const s=sheet_(db,SHIFT_TAB),open=s.getRange(s.getLastRow(),3).getValue();
+    check_(r[10] instanceof Date&&open instanceof Date&&+r[10]>=+open,'The shift of this entry is closed. Only its category and description can be changed.');
+  }
+  r[4]=next[0];r[6]=next[2];r[7]=next[3];
+  r[5]=next[1]+(cut<0?'':text.slice(cut))+' [Edited '+stamp_(new Date())+' • was: '+[now[2],now[3],now[0],now[1]].join(' • ')+']';
+  check_(r[5].length<20000);
+  commit_(db,[['Transactions',i+2,[r]]]);return true;
 }
 // Báo cáo của một ngày đã qua, chỉ đọc. Dùng lại report_ của Mã.gs, chỉ thay ngày trong lần gọi này.
 function dayReport_(token,x){

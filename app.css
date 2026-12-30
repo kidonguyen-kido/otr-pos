@@ -225,3 +225,4 @@ html[data-theme=dark] .tick{border-color:#9dbcff;color:#9dbcff}
 @media(min-width:740px){#making{max-width:none}.jobs{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.launch>button{min-height:200px}#today strong{font-size:30px}}
 @media(prefers-reduced-motion:reduce){.job.fresh,.job.made .tick svg,#today .hush.wait i{animation:none}}
 #making summary span{display:inline-block;margin-left:4px;transition:transform .2s}#making details[open] summary span{transform:rotate(90deg)}
+.was-entry{display:block;margin:2px 0 4px;overflow-wrap:anywhere}
