@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.0.5';
+const VERSION='v1.1.0';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -147,7 +147,7 @@ function dots(){$('dots').innerHTML=Array.from({length:6},(_,i)=>'<i class="'+(i
 function lockHint(){const n=queue().length;$('lockHint').textContent=n?n+(n>1?' orders are':' order is')+' waiting to send. Unlock to continue.':'Enter your six-digit PIN'}
 function lockLocal(message=''){
   clearTimeout(expire);clearTimeout(retryTimer);nav++;closeBox();if($('confirm').open)$('confirm').close();
-  auth=null;store('auth',null);state=null;report=null;cache={};orders=[];todayOrders=null;peek='';reportDay='';store('views',null);selling=false;pin='';
+  auth=null;store('auth',null);state=null;report=null;cache={};orders=[];todayOrders=null;peek='';reportDay='';store('views',null);board=null;store('board',null);selling=false;pin='';
   $('page').innerHTML=$('printer').innerHTML='';$('pinError').textContent=message;
   dots();lockHint();$('lock').classList.remove('leaving');$('lock').hidden=false;$('shell').hidden=true;$('toast').hidden=true;
 }
@@ -167,7 +167,7 @@ async function enterShift(){
 }
 function start(data,cached){
   state=data;state.prior=null;state.priorTime=0;
-  if(cached)cache=loadViews();else{store('state',data);store('views',null)}
+  if(cached){cache=loadViews();board=load('board');if(board?.day!==state.today)board=null}else{store('state',data);store('views',null);board=null}
   draftKey='draft.'+state.url;
   const saved=load(draftKey);cart=saved?.cart||blank();attempt=saved?.attempt||null;
   $('shop').textContent=state.settings.name;$('shell').hidden=false;
@@ -247,6 +247,7 @@ async function drain(){
 function synced(job,o){
   delete cache.orders;forgetReports();
   if(!state)return;
+  place(o,job.at);
   if(job.action==='save')notice('Order saved #'+o.no);
   if(receipt===o.id&&$('modal').open)showReceipt(o,true);
   if(tab===1&&!selling&&!$('modal').open&&!busy)loadOrders();else warm();
@@ -302,9 +303,9 @@ function go(i,editing=false,prior=false){
 }
 function home(){
   const n=cart.items.reduce((s,v)=>s+v.qty,0);
-  show('<h1>Sales</h1><div class="launch">'+btn('newOrder',icon(8)+'New order','primary')+btn('chooseOrder',icon(9)+'Edit order')+'</div><div class="lines">'+
-    (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div><div id="today"></div>');
-  priorBanner();today();
+  show('<h1>Sales</h1><div class="launch">'+btn('newOrder',icon(8)+'New order','primary')+'<div id="today"></div></div><div class="lines">'+
+    (n||attempt||cart.version?btn('resume','<span><b>Resume open order</b><small>'+n+' items · '+money(sub()-Math.max(0,cart.discount))+'</small></span>'+'<span aria-hidden="true">›</span>'):'')+'<div id="priorBox"></div></div><section id="making" aria-label="Orders in progress"></section>');
+  priorBanner();today();seen=null;making();watchBoard(!board);
 }
 function notePrior(p){if(state&&p){state.prior=p;state.priorTime=Date.now();priorBanner()}}
 function priorBanner(){
@@ -492,7 +493,7 @@ async function sendAttempt(){
   }
   delete cache.orders;forgetReports();
   if(o.day!==state.today){state.prior=null;state.priorTime=1}
-  cart=blank();attempt=null;persist();$('cart')?.classList.remove('open');
+  cart=blank();attempt=null;persist();place(o);$('cart')?.classList.remove('open');
   if(selling){products();drawCart()}
   if(req.action==='pay')showReceipt(o);else{closeBox();notice('Order saved #'+o.no)}
   warm();
@@ -710,15 +711,98 @@ function newPin(){
   });
 }
 
+/* ---------- Đơn đang làm ---------- */
+// Máy chủ giữ danh sách và dấu tích, mọi máy cùng thấy. Đơn vừa bấm trên máy này hiện ngay, dấu tích bấm lúc mất mạng được giữ lại và gửi sau.
+let board=null,seen=null,leaving='',drawnBoard='',watching=false,again=false,ticking=false,watchAt=0;
+const ticks=()=>load('ticks')||{};
+// Phải giống itemSign_ trong app-gateway.gs.
+function itemSign(items){
+  let h=0;for(const c of items.map(v=>v.id+'|'+(v.pref||'Iced')+'|'+Number(v.qty)).sort().join())h=(h*31+c.charCodeAt(0))%4294967296;
+  return h.toString(36).padStart(7,'0').slice(-4);
+}
+const saveBoard=()=>store('board',board);
+const card=(o,at)=>({id:o.id,no:o.no||'',type:o.type,customer:o.customer||'',at,items:o.items.map(v=>({id:v.id,name:v.name,qty:v.qty,pref:v.pref||''})),sign:itemSign(o.items)});
+// Đơn máy này vừa lưu xong: đưa vào bảng ngay, không đợi lần tải sau.
+function place(o,at){
+  if(!board||!o||!o.items?.length||(o.actualDay||o.day)!==board.day&&o.day!==board.day){making();watchBoard(true);return}
+  const old=[...board.open,...board.done].find(v=>v.id===o.id),c=card(o,old?.at||at||Date.now()),same=old&&old.sign===c.sign&&board.done.some(v=>v.id===o.id);
+  if(!old)board.total++;
+  for(const k of ['open','done'])board[k]=board[k].filter(v=>v.id!==o.id);
+  if(o.status==='PAID'||o.status==='UNPAID'){if(same)board.done.unshift(c);else board.open.push(old&&old.sign!==c.sign?{...c,changed:true}:{...c,changed:old?.changed})}
+  saveBoard();making();watchBoard(true);
+}
+function tickets(){
+  const all=new Map(),want=ticks();
+  for(const o of board?.open||[])all.set(o.id,{...o,made:false});
+  for(const o of board?.done||[])all.set(o.id,{...o,made:true});
+  for(const j of queue())if(!all.has(j.data.id))all.set(j.data.id,{...card(j.data,j.at),made:false});
+  for(const o of all.values()){const t=want[o.id];if(t&&t.sign===o.sign)o.made=t.done}
+  return [...all.values()].sort((a,b)=>a.at-b.at);
+}
+const waited=at=>{const m=Math.max(0,Math.floor((Date.now()+(auth?.offset||0)-at)/60000));return m<1?'Just now':m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'};
+const shortNo=o=>o.no?'#'+esc(o.no.split('-').pop()):'New';
+const tickMark='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.4"/></svg>';
+function making(){
+  const box=$('making');if(!box||!state||leaving)return;
+  const all=tickets(),open=all.filter(o=>!o.made),done=all.filter(o=>o.made).reverse(),shown=box.querySelector('details')?.open,extra=Math.max(0,(board?.doneCount||0)-(board?.done.length||0));
+  const html='<div class="row"><h2 class="grow">In progress</h2><span class="count">'+open.length+'</span></div>'+
+    (open.length?'<div class="jobs">'+open.map(o=>`<article class="job ${seen&&!seen.has(o.id)?'fresh':''}" data-job="${esc(o.id)}"><div class="grow"><div class="top"><b>${shortNo(o)}</b><small>${esc(o.type)}</small><small class="wait">${waited(o.at)}</small></div>${o.customer?'<div class="who">'+esc(o.customer)+'</div>':''}${o.changed?'<span class="badge">Order changed</span>':''}<ul>${o.items.map(v=>`<li><b>${Number(v.qty)}</b><span>${esc(v.name)}${v.pref&&v.pref!=='Iced'?'<small>'+esc(v.pref)+'</small>':''}</span></li>`).join('')}</ul></div><button type="button" class="tick" data-act="madeIt" data-val="${esc(o.id)}" aria-label="Mark order ${shortNo(o)} done">${tickMark}</button></article>`).join('')+'</div>':
+      board||cache.orders?'<div class="free"><b>No orders waiting</b><small>New orders appear here as soon as they are saved or paid.</small></div>':'<div class="free"><small>Loading orders…</small></div>')+
+    (done.length?'<details '+(shown?'open':'')+'><summary>Done today · '+(done.length+extra)+' <span aria-hidden="true">›</span></summary>'+done.slice(0,12).map(o=>`<div class="was"><b>${shortNo(o)}</b><span>${o.customer?esc(o.customer)+' · ':''}${o.items.map(v=>Number(v.qty)+' '+esc(v.name)).join(', ')}</span>${btn('remake','Reopen','plain',o.id)}</div>`).join('')+'</details>':'');
+  if(html===drawnBoard&&box.firstChild)return;
+  drawnBoard=html;box.innerHTML=html;seen=new Set(all.map(o=>o.id));
+}
+function markJob(id,done){
+  const o=tickets().find(v=>v.id===id);if(!o||o.made===done||leaving)return;
+  store('ticks',{...ticks(),[id]:{sign:o.sign,done,at:Date.now()}});sendTicks();
+  if(!done){$('toast').hidden=true;making();return}
+  navigator.vibrate?.(12);
+  const el=document.querySelector(`[data-job="${CSS.escape(id)}"]`),end=()=>{leaving='';making()};
+  if(el&&!calm.matches){
+    leaving=id;el.classList.add('made');
+    setTimeout(()=>{if(!el.isConnected)return end();const h=el.offsetHeight,a=el.animate([{height:h+'px',opacity:1,transform:'none'},{height:h+'px',opacity:0,transform:'translateX(36px)',offset:.55},{height:0,opacity:0,paddingTop:0,paddingBottom:0,marginBottom:'-12px',transform:'translateX(36px)'}],{duration:340,easing:'cubic-bezier(.3,0,.2,1)',fill:'forwards'});a.onfinish=a.oncancel=end},340);
+  }else end();
+  notice('Order '+(o.no?'#'+o.no.split('-').pop():'')+' done',{text:'Undo',run:()=>{$('toast').hidden=true;leaving='';markJob(id,false)}});clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000);
+}
+// Gửi dấu tích ở nền, không chặn màn hình. Lỗi mạng thì giữ lại, lần sau gửi tiếp.
+async function sendTicks(){
+  if(ticking||!auth||!state)return;ticking=true;
+  try{
+    for(;;){
+      const all=ticks(),old=Object.keys(all).filter(k=>Date.now()-all[k].at>864e5);
+      if(old.length){for(const k of old)delete all[k];store('ticks',all)}
+      const id=Object.keys(all).find(k=>!all[k].sent);if(!id)break;
+      const t=all[id];await api('made',{id,sign:t.sign,done:t.done});
+      const now=ticks();if(now[id]&&now[id].at===t.at){now[id].sent=true;store('ticks',now)}
+    }
+    watchBoard(true);
+  }catch(e){if(expired(e)&&state)fail(e)}
+  finally{ticking=false}
+}
+// Hỏi máy chủ có gì mới không. Câu hỏi này rất nhẹ, chỉ tải lại danh sách khi có thay đổi.
+async function watchBoard(now=false){
+  if(watching&&now)again=true;
+  if(!auth||!state||watching||document.hidden||!now&&Date.now()-watchAt<4000)return;
+  const active=state;watching=true;again=false;watchAt=Date.now();
+  try{
+    if(!now&&board?.rev&&await rpc('pulse',board.rev))return;
+    const sent=Object.entries(ticks()).filter(([,t])=>t.sent).map(([k,t])=>[k,t.at]),v=await api('making');if(state!==active||again)return; // có đơn mới chen vào giữa thì bỏ kết quả cũ, tải lại
+    // Dấu tích đã gửi trước lần tải này thì máy chủ đã có, bỏ bản tạm trên máy.
+    const left=ticks();for(const [k,at] of sent)if(left[k]?.at===at)delete left[k];store('ticks',Object.keys(left).length?left:null);
+    board=v;saveBoard();today();making();
+  }catch(e){if(state===active&&expired(e))fail(e)}
+  finally{watching=false;if(again&&state)watchBoard(true)}
+}
+setInterval(()=>{if(!state||document.hidden)return;if(!selling&&tab===0){making();watchBoard()}if(Object.values(ticks()).some(t=>!t.sent))sendTicks()},15000);
+
 /* ---------- Hôm nay ---------- */
 // Dùng lại danh sách hóa đơn đã tải sẵn. Doanh thu được che, chỉ hỏi máy chủ khi có người chạm vào.
 let todayOrders=null,peek='';
 function today(){
   const box=$('today');if(!box||!state)return;
-  todayOrders=cache.orders||todayOrders;const r=todayOrders;
-  if(!r||r.day!==state.today){box.innerHTML='';return}
-  const n=r.pages>1?r.list.length*(r.pages-1)+'+':r.list.length;
-  box.innerHTML=`<section class="today"><h2>Today</h2><div class="two"><article><small>Orders</small><strong>${n}</strong></article>${btn('peek','<small>Sales</small><strong>'+(peek&&peek!=='wait'?peek:'<span class="hush '+(peek?'wait':'')+'"><i></i><i></i><i></i><i></i></span>')+'</strong>')}</div>${r.list.length?'<ul>'+r.list.slice(0,3).map(o=>`<li><span><b>#${esc(o.no)}</b><small>${esc(o.time)} · ${esc(o.type)}${o.status==='PAID'?'':' · '+statuses[o.status]}</small></span><b>${money(o.total)}</b></li>`).join('')+'</ul>':''}</section>`;
+  todayOrders=cache.orders||todayOrders;const r=todayOrders,own=r&&r.day===state.today;
+  const n=board&&board.day===state.today?board.total:own?(r.pages>1?r.list.length*(r.pages-1)+'+':r.list.length):'–';
+  box.innerHTML='<article><small>Orders today</small><strong>'+n+'</strong></article>'+btn('peek','<small>Sales today</small><strong>'+(peek&&peek!=='wait'?peek:'<span class="hush '+(peek?'wait':'')+'"><i></i><i></i><i></i><i></i></span>')+'</strong>');
   box.querySelector('[data-act=peek]').setAttribute('aria-label',peek&&peek!=='wait'?'Sales '+peek+'. Tap to hide':'Sales. Tap to show');
 }
 function showSales(){
@@ -833,12 +917,12 @@ const actions={
     if(cart.items.length&&!await ask('Replace the current cart with this order?','Replace'))return;
     const {id,items,type,discount,table,note,customer}=j.data;cart={id,items,type,discount,table,note,customer};persist();patchJob(key,null);syncPill();go(0,true);
   },
-  peek:showSales,theme:setTheme,install:installApp
+  peek:showSales,madeIt:id=>markJob(id,true),remake:id=>markJob(id,false),theme:setTheme,install:installApp
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>actions[b.dataset.act](b.dataset.val),b)});
 document.addEventListener('keydown',e=>{if(!$('lock').hidden&&!$('modal').open&&!busy){if(/^\d$/.test(e.key))run(()=>press(e.key));else if(e.key==='Backspace')press('del')}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkExpiry();if(state){flush();priorBanner()}navigator.serviceWorker?.getRegistration().then(r=>r?.update()).catch(()=>{})});
-addEventListener('online',()=>{offline=false;tries=0;syncPill();flush()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkExpiry();if(state){flush();priorBanner();sendTicks();watchBoard()}navigator.serviceWorker?.getRegistration().then(r=>r?.update()).catch(()=>{})});
+addEventListener('online',()=>{offline=false;tries=0;syncPill();flush();sendTicks();watchBoard()});
 addEventListener('offline',()=>{offline=true;syncPill()});
 $('modal').oncancel=e=>{e.preventDefault();if(!busy)closeBox()};
 // Nút Back của Android: đóng lớp đang mở, rồi về màn chính, sau đó mới thoát.
