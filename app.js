@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.2.1';
+const VERSION='v1.2.2';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -190,7 +190,7 @@ function start(data,cached){
   clearTimeout(expire);expire=setTimeout(checkExpiry,Math.max(0,auth.expires-Date.now()-auth.offset));
   syncPill();go(0);
   if(cached)refreshState();else warm();
-  flush();
+  flush();tell(3000);
 }
 // Mở app là thấy ngay dữ liệu đã lưu, rồi kiểm tra lại với máy chủ ở nền.
 async function refreshState(){
@@ -272,7 +272,7 @@ function showSlips(r,shop=state.settings.name,fresh=false){
 // Trước giờ mở (máy chủ quyết định) vẫn mở sớm được, nhưng phải bấm nút và xác nhận.
 const early=()=>!!state?.closed?.opens&&Date.now()+(auth?.offset||0)<state.closed.opens,opensAt=()=>state.closed.openAt.replace(/^0/,'')+' AM';
 const shut=()=>!!state?.closed,shutText='The register is closed, view only. Use the button on the Sales screen to open it.';
-const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','sendNow','dropJob','fixJob','madeIt','remake']);
+const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','fixBalance','sendNow','dropJob','fixJob','madeIt','remake']);
 let shutAt=0;
 function paintShut(){
   document.documentElement.classList.toggle('shut',shut());shutAt=Date.now();
@@ -336,6 +336,7 @@ function synced(job,o){
   if(tab===1&&!selling&&!$('modal').open&&!busy)loadOrders();else warm();
 }
 function syncPill(){
+  tell();
   const el=$('sync'),q=queue(),bad=q.filter(j=>j.error).length,wait=q.length-bad;
   if(shut()){el.className='sync shut';el.textContent='Register closed'+(q.length?' · '+q.length+' waiting':'');return}
   el.className='sync '+(bad||tries>2&&wait?'error':wait||offline?'wait':'');
@@ -856,7 +857,7 @@ async function loadReport(key,day){
   if(day)return pastReport(day);
   if(key!=='day')return api('report',{period:key});
   const [r,b]=await Promise.all([api('report',{period:key}),api('balances').catch(e=>{if(expired(e))throw e;return null})]);
-  return {...r,balances:b&&b.day===r.label?b.values:null};
+  return {...r,balances:b&&b.day===r.label?b.values:null,fix:b&&b.day===r.label?b.fix:undefined};
 }
 /* ---------- Phiếu chốt và lịch lệch tiền trong báo cáo ---------- */
 let calOpen=false,calMonth='',calPick='';
@@ -934,17 +935,28 @@ function balancePanel(r){
   if(r.past&&(!r.balances||r.balances[0]===null&&r.balances[2]===null))return head+'<article><small>No cash count was saved for this day.</small></article>';
   if(!r.balances)return head+'<article><small>The cash count could not be loaded. Reopen Reports to try again.</small></article>';
   const a=r.balances,show=v=>v===null?'—':money(v),live=!r.past&&!shut();
-  return head+(live?'<small>Enter the opening cash here, once. The closing cash is filled in when you close the shift.</small>':'')+[0].map(k=>
-    '<article>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k])))+pair('Cash in − out this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
+  return head+(live?'<small>Enter the opening cash here. After saving, you can correct it once that day. The closing cash is filled in when you close the shift.</small>':'')+[0].map(k=>
+    '<article>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k]))+(r.fix?'<small class="fixed">Corrected at '+esc(r.fix.at)+', was '+money(r.fix.from)+'</small>':live&&r.fix===null?btn('fixBalance','Correct opening cash (1 time)','full'):''))+pair('Cash in − out this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
       pair('Actual closing',a[k+2]===null&&live?'<small>Filled when closing</small>':show(a[k+2]))+pair('Difference',a[k+8]?signed(a[k+8],money):a[k+8]===0?'Matches':'—',a[k+8]?'bad':'')+'</article>').join('');
 }
 function enterBalance(){
   const index=0,day=report.label,label='Opening cash';
-  dialog(label,amountField('saldo','Amount (₱) · '+vn(day))+'<p>You cannot change this after saving.</p>','Check and save',async()=>{
+  dialog(label,amountField('saldo','Amount (₱) · '+vn(day))+'<p>After saving, you can correct this amount only once today.</p>','Check and save',async()=>{
     const amount=number('saldo');
     if(!Number.isFinite(amount)||amount<0||amount>=1e12)throw Error('Enter an amount of 0 or more, with up to 2 decimals.');
-    if(!await ask(label+' · '+vn(day)+'\n'+money(amount)+'\nSave once and lock this amount?','Save'))return;
+    if(!await ask(label+' · '+vn(day)+'\n'+money(amount)+'\nSave this amount?','Save'))return;
     await api('balance',{day,index,amount});forgetReports();closeBox();drawReport();
+  });
+}
+// Tiền đầu ngày nhập nhầm: sửa được đúng một lần mỗi ngày bán hàng, số cũ vẫn được ghi lại.
+function fixBalance(){
+  const day=report.label,old=report.balances[0];
+  dialog('Correct opening cash',pair('Saved now',money(old))+amountField('saldo','Correct amount (₱) · '+vn(day))+'<p>This can be done only once today. The first amount stays on record.</p>','Check and save',async()=>{
+    const amount=number('saldo');
+    if(!Number.isFinite(amount)||amount<0||amount>=1e12)throw Error('Enter an amount of 0 or more, with up to 2 decimals.');
+    if(amount===old)throw Error('This is the same amount. Enter the correct one.');
+    if(!await ask('Opening cash · '+vn(day)+'\n'+money(old)+' → '+money(amount)+'\nYou cannot correct it again today.','Save'))return;
+    await api('fixOpening',{day,old,amount});forgetReports();closeBox();drawReport();notice('Opening cash corrected.',null,true);
   });
 }
 async function csv(){
@@ -964,7 +976,7 @@ function settings(){
       state.settings=await api('settings',Object.fromEntries(['name','logo','address','phone','footer','width'].map(k=>[k,val(k)])));
       saveState();$('shop').textContent=state.settings.name;closeBox();notice('Settings saved.',null,true);
     });
-  $('content').insertAdjacentHTML('beforeend',themeRow()+'<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
+  $('content').insertAdjacentHTML('beforeend','<button type="button" class="devrow full" data-act="devices"><span class="grow"><b>Devices</b><small>Last used, unsent orders, app version</small></span><span aria-hidden="true">›</span></button>'+themeRow()+'<div class="quick">'+btn('pin','Change PIN')+btn('hide','Lock')+(canInstall()?btn('install','Install app'):'')+'</div>'+sheetLink()+'<p><small>On The Rocks POS '+VERSION+'</small></p>');
   if(shut()){const f=$('content').querySelector('form');f.inert=true;f.lastElementChild.remove()}
   pills();
 }
@@ -974,6 +986,39 @@ function newPin(){
     if(val('next')!==val('again'))throw Error('PINs do not match.');
     await rpc('changePin',auth.token,val('old'),val('next'));lockLocal('PIN changed.');
   });
+}
+
+/* ---------- Máy đang dùng ---------- */
+// Mỗi máy tự báo tên, phiên bản và số đơn chưa gửi: lúc mở app, khi số đơn chờ đổi, và 5 phút một lần khi app đang mở.
+let mine=load('device'),told='',toldAt=0,tellTimer=0,tellAt=0,devs=[];
+const kind=()=>/iPhone/.test(navigator.userAgent)?'iPhone':/iPad/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1?'iPad':/Android/.test(navigator.userAgent)?'Android':'Computer';
+if(!mine||!mine.id){mine={id:uuid(),name:kind()};store('device',mine)}
+async function beat(){
+  if(!auth||!state||document.hidden||!navigator.onLine)return;
+  const q=queue(),token=auth.token,info={id:mine.id,n:mine.name,v:VERSION,q:q.length,b:q.filter(j=>j.error).length},key=token+JSON.stringify(info);
+  if(key===told&&Date.now()-toldAt<280000)return;
+  told=key;toldAt=Date.now();
+  // Máy này bị đăng xuất từ máy khác thì về màn hình PIN. Đơn chưa gửi vẫn nằm trên máy.
+  try{await rpc('beat',token,info)}catch(e){told='';if(auth?.token===token&&expired(e)){if(busy)tell(2000);else fail(e)}}
+}
+// Bán hàng liên tục thì đơn chờ đổi liên tục, nên gom lại 20 giây mới báo một lần.
+function tell(wait=20000){const at=Date.now()+wait;if(tellTimer&&tellAt<=at)return;clearTimeout(tellTimer);tellAt=at;tellTimer=setTimeout(()=>{tellTimer=0;beat()},wait)}
+setInterval(beat,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tell(1500)});
+async function devices(){
+  told='';await beat();if(!auth)return;
+  const [r,sw]=await Promise.all([rpc('devices',auth.token),fetch('sw.js',{cache:'no-store'}).then(v=>v.text()).catch(()=>'')]);
+  const last='v'+(/-(\d+\.\d+\.\d+)-/.exec(sw)||['',VERSION.slice(1)])[1],on=r.list.filter(v=>v.on),off=r.list.filter(v=>!v.on).slice(0,10);devs=r.list;
+  const ago=t=>{const m=Math.max(0,Math.floor((r.now-t)/60000));return m<2?'just now':m<60?m+' min ago':m<1440?Math.floor(m/60)+' h ago':Math.floor(m/1440)+(m<2880?' day ago':' days ago')};
+  const card=v=>'<article class="dev '+(v.on?'':'off')+'"><div class="row"><div class="grow"><b>'+esc(v.name||'Device without the update')+'</b><small>'+(v.at?ago(v.at):'')+(v.v?' · '+esc(v.v):'')+'</small></div>'+(v.me?btn('nameDevice','Rename','plain'):v.on?btn('kick','Sign out','plain bad',v.id):'')+'</div>'+
+    (v.me||v.q||v.v!==last?'<div class="chipsline">'+(v.me?'<span class="badge good">This device</span>':'')+(v.q?'<span class="badge bad">'+v.q+(v.q===1?' order':' orders')+' not sent'+'</span>':'')+(v.bad?'<span class="badge bad">'+v.bad+' to check'+'</span>':'')+(v.v!==last?'<span class="badge warn">Needs update</span>':'')+'</div>':'')+'</article>';
+  dialog('Devices','<p class="muted">'+'Up to '+r.max+' devices at once. Signed in: '+on.length+'.'+'</p>'+on.map(card).join('')+(off.length?'<h3>Signed out in the last 7 days</h3>'+off.map(card).join(''):'')+'<small>When a device is not open, these are the figures it last reported.</small>');
+}
+async function kick(id){
+  const v=devs.find(v=>v.id===id);if(!v||!await ask('Sign out '+(v.name||'this device')+'?\nIt will have to enter the PIN again.'+(v.q?' Its '+v.q+' unsent order'+(v.q>1?'s stay':' stays')+' on that device and will be sent after the next sign-in.':v.v?'':' Any unsent orders stay on that device.'),'Sign out',true))return;
+  await rpc('kick',auth.token,id);await devices();notice('Signed out.',null,true);
+}
+function nameDevice(){
+  dialog('Device name',field('devName','Device name',mine.name,'maxlength="24" required placeholder="For example: Counter iPad"'),'Save name',async()=>{mine.name=val('devName')||kind();store('device',mine);await devices()});
 }
 
 /* ---------- Đơn đang làm ---------- */
@@ -1233,7 +1278,7 @@ const actions={
   seeBill:()=>showReceipt(big),nextOrder:()=>{closeBox();if(!selling)go(0,true)},
   billFilter:v=>{billFilter=v;for(const b of $('billFilter').children)b.classList.toggle('active',b.dataset.val===v);loadOrders()},
   moreDays:()=>{ledgerDays+=14;ledger()},quickEntry:i=>{const v=repeats(cache.ledger||[])[i];if(v){entry('EXPENSE',v);$('amount').select()}},
-  entry,period:v=>{period=v;drawReport()},reportDay:v=>openDay(v||state.today),enterBalance,csv,
+  entry,period:v=>{period=v;drawReport()},reportDay:v=>openDay(v||state.today),enterBalance,fixBalance,csv,
   showQueue,sendNow:async()=>{tries=0;await flush();if(state)showQueue()},
   dropJob:async key=>{const j=jobOf(key);if(j&&await ask((j.action==='pay'?'This order was already paid by the customer. ':'')+'Discard order '+money(j.data.total)+'?','Discard',true)){patchJob(key,null);syncPill();showQueue()}},
   fixJob:async key=>{
@@ -1242,7 +1287,7 @@ const actions={
     if(cart.items.length&&!await ask('Replace the current cart with this order?','Replace'))return;
     const {id,items,type,discount,table,note,customer}=j.data;cart={id,items,type,discount,table,note,customer};persist();patchJob(key,null);syncPill();go(0,true);
   },
-  peek:showSales,madeIt:id=>markJob(id,true),remake:id=>markJob(id,false),theme:setTheme,install:installApp
+  peek:showSales,madeIt:id=>markJob(id,true),remake:id=>markJob(id,false),theme:setTheme,install:installApp,devices,kick,nameDevice
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)run(()=>shut()&&LOCKED.has(b.dataset.act)?notice(shutText):actions[b.dataset.act](b.dataset.val),b)});
 document.addEventListener('keydown',e=>{if(!$('lock').hidden&&!$('modal').open&&!busy){if(/^\d$/.test(e.key))run(()=>press(e.key));else if(e.key==='Backspace')press('del')}});

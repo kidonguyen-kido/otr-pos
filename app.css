@@ -305,3 +305,6 @@ dialog:focus{outline:none}
 .catrow .opts{justify-content:flex-start;text-align:left;margin-top:8px;padding:10px 14px}.opts small{font-weight:400;overflow-wrap:anywhere}
 .ogset .row{align-items:flex-end}.ogrows{margin-top:8px}.ogrow{display:grid;grid-template-columns:minmax(0,1fr) 112px 44px;gap:8px;align-items:center;margin:8px 0}.ogrow input{margin:0;width:100%}.ogprice{position:relative}.ogprice i{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--muted);pointer-events:none}.ogprice input{padding-left:40px}.ogrow button{padding:0;min-width:44px;font-size:24px}
 @media(max-width:360px){.ogrow{grid-template-columns:minmax(0,1fr) 84px 40px;gap:6px}.ogrow button{min-width:40px}.ogprice i{left:9px}.ogprice input{padding-left:34px;padding-right:6px}}
+/* Máy đang dùng */
+.devrow{display:flex;align-items:center;gap:12px;text-align:left;margin:14px 0 4px}.devrow small,.dev small,.fixed{display:block}.dev .grow{min-width:0}.dev b{overflow-wrap:anywhere}.dev.off{opacity:.75}
+.chipsline{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.badge.warn{background:var(--warnbg,#fff0cf);color:var(--warn,#7a5200)}html[data-theme=dark] .badge.warn{background:#4a3a14;color:#ffdf9a}

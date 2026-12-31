@@ -14,3 +14,6 @@ App bán hàng cài được trên Android, iPhone và iPad (PWA), dùng chung G
 - `apps-script/cash-balance.js`: tiền đầu ngày, cuối ngày (cột I:S của Daily_Reports), nằm ở tệp `cash-balance.gs` riêng trong script.
 
 Không đưa dữ liệu bán hàng, mã PIN hay Script Properties vào repo này.
+- Từ v1.2.2: cổng chỉ đọc 400 dòng cuối của bảng đơn và bảng món cộng với những dòng cũ cần tìm (`near_` trong `apps-script/gateway.js`). Chốt ca, hủy, hoàn, xóa bill vẫn đọc đủ.
+- Danh sách máy đang dùng (Settings > Devices): app gọi `beat`, máy chủ giữ mỗi máy một thuộc tính `dev.<mã máy>`, bỏ sau 7 ngày không thấy.
+- Tiền đầu ngày sửa được một lần mỗi ngày bán hàng (`fixOpening`), lần sửa nằm trong thuộc tính `openFix` và ghi chú của ô.
