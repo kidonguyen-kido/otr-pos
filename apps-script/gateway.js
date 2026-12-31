@@ -108,7 +108,7 @@ function login_(db){
   const p=props_(),shut=closedShift_(db),shift=shut||openShift_(db),now=Date.now(),token=uid_()+uid_();
   if(shut)p.setProperty('viewShift',shut);else p.deleteProperty('viewShift');
   const day=fmt_(new Date(now)),sessions=registerSessions_(p,shift,now);
-  const expires=+date_(fmt_(lastShift_(db).row[2]))+26*3600000;
+  const expires=+date_(shut?bizDay_():fmt_(lastShift_(db).row[2]))+26*3600000;
   check_(expires>now,'SESSION: Shift closed.');
   // Tối đa MAX_DEVICES máy: máy lâu không dùng nhất phải nhập lại PIN.
   const cache=CacheService.getScriptCache(),seen={};
@@ -130,10 +130,13 @@ function viewing_(){const p=props_(),v=p.getProperty('viewShift');return !!v&&v=
 // Trước 02:00 vẫn là ngày bán hàng hôm trước.
 function bizDay_(){return fmt_(new Date(Date.now()-2*3600000))}
 function lastShift_(db){const s=sheet_(db,SHIFT_TAB),last=s.getLastRow();return {s,last,row:last>1?s.getRange(last,1,1,5).getValues()[0]:null}}
-// Mã ca đã chốt nếu lần đăng nhập này chỉ để xem. Sang ngày bán hàng mới thì đăng nhập vẫn mở ca như trước.
+// Từ 02:00 tới giờ này đăng nhập không tự mở ca mới. Muốn bán sớm thì bấm nút mở ca. Bằng giờ hẹn mở ca trong Mã.gs.
+const OPEN_AT='09:00';
+function early_(){const now=fmt_(new Date(),'HH:mm');return now>='02:00'&&now<OPEN_AT}
+// Mã ca đã chốt nếu lần đăng nhập này chỉ để xem. Tới giờ mở của ngày bán hàng mới thì đăng nhập mở ca.
 function closedShift_(db){
   const {row}=lastShift_(db);
-  return row&&row[4]!==G.open&&row[2] instanceof Date&&fmt_(row[2])>=bizDay_()?row[0]:'';
+  return row&&row[4]!==G.open&&row[2] instanceof Date&&(early_()||fmt_(row[2])>=bizDay_())?row[0]:'';
 }
 // Cho các hàm đọc của Mã.gs chạy trên ca đã chốt, chỉ có hiệu lực trong lần gọi này.
 function viewPatch_(action){
@@ -146,8 +149,8 @@ function viewPatch_(action){
 }
 function closedInfo_(){
   if(!viewRow_)return null;
-  const [,,open,end,status]=viewRow_;
-  return {day:fmt_(open),time:end instanceof Date?fmt_(end,'HH:mm'):'',auto:status===G.auto,same:fmt_(open)>=bizDay_()};
+  const [,,open,end,status]=viewRow_,same=fmt_(open)>=bizDay_(),[h,m]=OPEN_AT.split(':');
+  return {day:fmt_(open),time:end instanceof Date?fmt_(end,'HH:mm'):'',auto:status===G.auto,same,openAt:OPEN_AT,opens:!same&&early_()?+date_(fmt_(new Date()))+(h*60+ +m)*60000:0};
 }
 function init_(token){if(!viewRow_&&viewing_())viewPatch_('init');return {...api(token,'init'),options:options_,closed:closedInfo_()}}
 // Mở ca từ màn hình quầy đã đóng. Cùng ngày bán hàng thì mở lại đúng ca vừa chốt và phải nhập PIN.
@@ -157,7 +160,8 @@ function startShift_(token,pin){
     const p=props_(),db=SpreadsheetApp.openById(p.getProperty('db')),{s,last,row}=lastShift_(db);
     check_(viewing_()&&row&&row[0]===p.getProperty('sessionShift')&&row[4]!==G.open,G.newShift);
     recover_(db);
-    if(fmt_(row[2])>=bizDay_()){verify_(pin);reopen_(db,s,last,row)}
+    // Khác ngày bán hàng: người dùng tự bấm nút nên mở ca mới, kể cả trước OPEN_AT.
+    if(fmt_(row[2])>=bizDay_()){verify_(pin);reopen_(db,s,last,row)}else openShift_(db);
     forget_(token);
     return login_(db);
   });

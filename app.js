@@ -197,8 +197,8 @@ async function refreshState(){
   const active=state;track(true);
   try{
     const fresh=await api('init');if(state!==active)return;
-    const was=shut();Object.assign(state,fresh);store('state',fresh);
-    if(was!==shut()){paintShut();if(!busy&&!$('modal').open)go(tab)}$('shop').textContent=state.settings.name;
+    const was=JSON.stringify(state.closed||null);Object.assign(state,fresh);store('state',fresh);
+    if(was!==JSON.stringify(state.closed||null)){paintShut();if(!busy&&!$('modal').open)go(tab)}$('shop').textContent=state.settings.name;
     if(selling||tab===2){filters();products();if(selling)drawCart()}
     warm();
   }catch(e){if(state===active&&expired(e))fail(e);else if(state===active)notice('Using the menu saved on this device. '+plain(e))}
@@ -269,7 +269,9 @@ function showSlips(r,shop=state.settings.name,fresh=false){
 
 /* ---------- Quầy đã đóng ---------- */
 // Chốt ca xong, đăng nhập lại trong cùng ngày bán hàng chỉ để xem. Máy chủ cũng chặn mọi thao tác ghi, ở đây chỉ ẩn nút cho gọn.
-const shut=()=>!!state?.closed,shutText='The register is closed, view only. Tap Reopen shift on the Sales screen to continue.';
+// Trước giờ mở (máy chủ quyết định) vẫn mở sớm được, nhưng phải bấm nút và xác nhận.
+const early=()=>!!state?.closed?.opens&&Date.now()+(auth?.offset||0)<state.closed.opens,opensAt=()=>state.closed.openAt.replace(/^0/,'')+' AM';
+const shut=()=>!!state?.closed,shutText='The register is closed, view only. Use the button on the Sales screen to open it.';
 const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','sendNow','dropJob','fixJob','madeIt','remake']);
 let shutAt=0;
 function paintShut(){
@@ -279,7 +281,7 @@ function paintShut(){
 function refreshShut(){shutAt=Date.now();refreshState()}
 function shutHome(){
   const c=state.closed,n=queue().length;
-  show('<h1>Sales</h1><article class="shutcard"><span class="sign" aria-hidden="true"><i>CLOSED</i></span><div class="grow"><h2>Register closed</h2><p>'+(c.auto?'The shift closed by itself at':'Shift closed at')+' '+c.time+' · business day '+vn(c.day)+'.</p><p class="muted">Receipts, cash flow and reports can still be viewed.</p></div><div class="row">'+btn('slip','Closing slip','grow',c.day)+btn('startShift',c.same?'Reopen shift':'Open a new shift','primary grow')+'</div></article>'+
+  show('<h1>Sales</h1><article class="shutcard"><span class="sign" aria-hidden="true"><i>CLOSED</i></span><div class="grow"><h2>Register closed</h2><p>'+(c.auto?'The shift closed by itself at':'Shift closed at')+' '+c.time+' · business day '+vn(c.day)+'.</p>'+(early()?'<p><b>The register opens at '+opensAt()+'.</b></p>':'')+'<p class="muted">Receipts, cash flow and reports can still be viewed.</p></div><div class="row">'+btn('slip','Closing slip','grow',c.day)+btn('startShift',c.same?'Reopen shift':early()?'Open early':'Open a new shift','primary grow')+'</div></article>'+
     (n?'<article class="bad"><b>'+n+(n>1?' orders are':' order is')+' still on this device. Reopen the shift to send.</b></article>':'')+'<div class="lines"><div id="priorBox"></div></div><div class="launch"><div id="today"></div></div>');
   priorBanner();today();
 }
@@ -290,6 +292,7 @@ async function openAgain(code){
 }
 const pinField=(id,label)=>field(id,label,'','type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required');
 function startShift(){
+  if(!state.closed.same&&early())return dialog('Open early','<p>This starts a new business day now. The register opens by itself at '+opensAt()+'.</p>','Open the register now',()=>openAgain(''));
   if(!state.closed.same)return openAgain('');
   dialog('Reopen shift','<p>Continue the shift of '+vn(state.closed.day)+'. No new shift is created. The closing cash is counted again when you close. The closing at '+state.closed.time+' stays on the slip.</p>'+pinField('againPin','Enter PIN'),'Reopen shift',()=>{
     const code=val('againPin');$('againPin').value='';return openAgain(code);
@@ -1067,7 +1070,8 @@ function today(){
   const box=$('today');if(!box||!state)return;
   todayOrders=cache.orders||todayOrders;const r=todayOrders,own=r&&r.day===state.today;
   const n=board&&board.day===state.today?board.total:own?(r.pages>1?r.list.length*(r.pages-1)+'+':r.list.length):'–';
-  box.innerHTML='<article><small>Orders today</small><strong>'+n+'</strong></article>'+btn('peek','<small>Sales today</small><strong>'+(peek&&peek!=='wait'?peek:'<span class="hush '+(peek?'wait':'')+'"><i></i><i></i><i></i><i></i></span>')+'</strong>');
+  const when=shut()&&!state.closed.same?vn(state.closed.day).slice(0,5):'today';
+  box.innerHTML='<article><small>Orders '+when+'</small><strong>'+n+'</strong></article>'+btn('peek','<small>Sales '+when+'</small><strong>'+(peek&&peek!=='wait'?peek:'<span class="hush '+(peek?'wait':'')+'"><i></i><i></i><i></i><i></i></span>')+'</strong>');
   box.querySelector('[data-act=peek]').setAttribute('aria-label',peek&&peek!=='wait'?'Sales '+peek+'. Tap to hide':'Sales. Tap to show');
 }
 function showSales(){
