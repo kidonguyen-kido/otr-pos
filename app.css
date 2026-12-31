@@ -299,3 +299,9 @@ html[data-theme=dark]{--okbg:#1f3d2d;--badbg:#4d211c;--warnbg:#4a3713;--warn:#ff
 .shut :is([data-act=entry],[data-act=quickEntry],[data-act=editEntry],[data-act=edit],[data-act=manageCats],[data-act=deleteInvoice],[data-act=cancel],[data-act=reopen],[data-act=refund],[data-act=settlement],[data-act=dropJob],[data-act=fixJob]),.shut #quick{display:none}
 .shut .launch{grid-template-columns:1fr}.shut #today{grid-template:auto/1fr 1fr}
 @media(prefers-reduced-motion:reduce){.sign i,.bigpay,.cal{animation:none}}
+/* v1.2.1: tùy chọn theo nhóm món */
+dialog:focus{outline:none}
+.chips em,.opts em{font-style:normal;font-weight:700;white-space:nowrap}.chips.many span::before{content:"＋";margin-right:5px;font-weight:700}.chips.many input:checked+span::before{content:"✓"}
+.catrow .opts{justify-content:flex-start;text-align:left;margin-top:8px;padding:10px 14px}.opts small{font-weight:400;overflow-wrap:anywhere}
+.ogset .row{align-items:flex-end}.ogrows{margin-top:8px}.ogrow{display:grid;grid-template-columns:minmax(0,1fr) 112px 44px;gap:8px;align-items:center;margin:8px 0}.ogrow input{margin:0;width:100%}.ogprice{position:relative}.ogprice i{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--muted);pointer-events:none}.ogprice input{padding-left:40px}.ogrow button{padding:0;min-width:44px;font-size:24px}
+@media(max-width:360px){.ogrow{grid-template-columns:minmax(0,1fr) 84px 40px;gap:6px}.ogrow button{min-width:40px}.ogprice i{left:9px}.ogprice input{padding-left:34px;padding-right:6px}}

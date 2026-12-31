@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.2.0';
+const VERSION='v1.2.1';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -215,7 +215,7 @@ let cl=null;
 async function closing(){
   if(queue().length){await flush();if(queue().length)throw Error(queue().length+' order(s) not saved yet. Finish them before closing the shift.')}
   if(attempt)throw Error('The cart has a transaction with unknown status. Check it before closing the shift.');
-  cl={p:await api('closeInfo'),cash:'',bank:'',open:['',''],why:''};closeCheck();
+  cl={p:await api('closeInfo'),cash:'',open:'',why:''};closeCheck();
 }
 const steps=i=>'<div class="steps" role="img" aria-label="Step '+i+'/3">'+[1,2,3].map(k=>'<i class="'+(k<=i?'on':'')+'"></i>').join('')+'</div>';
 const billCount=n=>n+(n===1?' receipt':' receipts');
@@ -227,24 +227,17 @@ function closeCheck(changed){
     (r.prior.count?'<small>From previous days: '+billCount(r.prior.count)+' unpaid · '+money(r.prior.amount)+'</small>':'')+'<div class="row">'+(r.unpaid.length?btn('goUnpaid','Collect first','grow'):'')+btn('closeCount','Continue','primary grow')+'</div>');
 }
 function closeCount(){
-  const b=cl.p.balances,net=k=>pair('In and out this shift',(b[4+k]>0?'+':'')+money(b[4+k]));
-  const part=(k,title,input)=>'<article><h3>'+title+'</h3>'+(b[k]===null?maybe(amountField('open'+k,'Opening, not entered in Reports yet (₱)',cl.open[k])):pair('Opening',money(b[k])))+net(k)+'<div id="need'+k+'"></div>'+input+'<div id="gap'+k+'" aria-live="polite"></div></article>';
-  const maybe=h=>h.replace(' required','');
-  dialog('Count the closing cash',steps(2)+part(0,'Cash drawer',amountField('counted','Cash counted (₱)',cl.cash))+'<div id="gapWhy" hidden>'+field('why','Reason for the difference',cl.why,'maxlength="150" placeholder="For example: wrong change given"')+'</div>'+
-    part(1,'Bank account',maybe(amountField('counted1','Closing balance (₱), optional',cl.bank))),'Continue',()=>{
-    paint();closePin();
-  });
+  const b=cl.p.balances,amt=(id,l,v)=>amountField(id,l,v);
+  dialog('Count the closing cash',steps(2)+'<article><h3>Cash drawer</h3>'+(b[0]===null?amt('open0','Opening, not entered in Reports yet (₱)',cl.open).replace(' required',''):pair('Opening',money(b[0])))+
+    pair('In and out this shift',(b[4]>0?'+':'')+money(b[4]))+'<div id="need"></div>'+amt('counted','Cash counted (₱)',cl.cash)+'<div id="gap" aria-live="polite"></div></article>'+
+    '<div id="gapWhy" hidden>'+field('why','Reason for the difference',cl.why,'maxlength="150" placeholder="For example: wrong change given"')+'</div>','Continue',()=>{paint();closePin()});
   const read=id=>val(id)===''?null:number(id);
   function paint(){
-    cl.cash=val('counted');cl.bank=val('counted1');cl.why=val('why');cl.gap=0;
-    for(const k of [0,1]){
-      if($('open'+k))cl.open[k]=val('open'+k);
-      const o=$('open'+k)?read('open'+k):b[k],v=read(k?'counted1':'counted'),need=o===null||isNaN(o)?null:php(o+b[4+k]),d=need===null||v===null||isNaN(v)?null:php(v-need);
-      $('need'+k).innerHTML=pair('Expected',need===null?'—':money(need),'total');
-      $('gap'+k).innerHTML=d===null?'':'<div class="gap '+(d?d<0?'less':'more':'same')+'"><span>'+(d?d<0?'Short':'Over':'No difference')+'</span><strong>'+(d?money(Math.abs(d)):'Matches')+'</strong></div>';
-      if(!k)cl.gap=d||0;
-    }
-    $('gapWhy').hidden=!cl.gap;$('why').required=!!cl.gap;
+    cl.cash=val('counted');cl.why=val('why');if($('open0'))cl.open=val('open0');
+    const o=$('open0')?read('open0'):b[0],v=read('counted'),need=o===null||isNaN(o)?null:php(o+b[4]),d=need===null||v===null||isNaN(v)?null:php(v-need);
+    $('need').innerHTML=pair('Expected',need===null?'—':money(need),'total');
+    $('gap').innerHTML=d===null?'':'<div class="gap '+(d?d<0?'less':'more':'same')+'"><span>'+(d?d<0?'Short':'Over':'No difference')+'</span><strong>'+(d?money(Math.abs(d)):'Matches')+'</strong></div>';
+    cl.gap=d||0;$('gapWhy').hidden=!d;$('why').required=!!d;
   }
   $('content').querySelector('form').oninput=paint;paint();$('counted').focus({preventScroll:true});
 }
@@ -253,7 +246,7 @@ function closePin(){
   dialog('Close shift',steps(3)+'<small>'+esc(p.period)+'</small><article>'+pair('Paid receipts',String(p.dayCount))+pair('Total sales',money(php(p.posRevenue+p.dayOutside)),'total')+pair('Refunds',money(refund))+pair('Expenses',money(expense))+pair('Net cash',money(cashNet))+pair('Net transfers',money(bankNet))+pair('Outstanding',money(p.totals[8]))+
     pair('Cash counted',money(cl.cash),'total')+(cl.gap?pair('Difference',(cl.gap>0?'+':'−')+money(Math.abs(cl.gap)),'bad')+'<small>'+esc(cl.why)+'</small>':'')+'</article>'+btn('closeCount','‹ Count again','plain')+pinField('shiftPin','Enter PIN to close the shift and lock'),'Close and lock',async()=>{
     const code=val('shiftPin');$('shiftPin').value='';
-    const r=await rpc('closeShift',auth.token,code,p.totals,{cash:amount(cl.cash),bank:amount(cl.bank),openCash:b[0]===null?amount(cl.open[0]):null,openBank:b[1]===null?amount(cl.open[1]):null,why:cl.gap?cl.why:''});
+    const r=await rpc('closeShift',auth.token,code,p.totals,{cash:amount(cl.cash),bank:null,openCash:b[0]===null?amount(cl.open):null,openBank:null,why:cl.gap?cl.why:''});
     if(r.changed){cl.p=r.changed;return closeCheck(true)}
     // Khóa quầy trước rồi mới hiện phiếu, để phiếu còn mở thì cũng không ai bán thêm được.
     const shop=state.settings.name;lockLocal('Shift closed at '+r.time+' · '+billCount(r.count));
@@ -327,7 +320,7 @@ async function drain(){
     tries=0;
     if(o.rejected){
       patchJob(job.data.key,{error:o.rejected});notice('An order was not saved: '+o.rejected);
-      if(state)try{state.menu=await api('menu');if(selling){filters();products()}}catch{}
+      if(state)try{await loadMenu();if(selling){filters();products()}}catch{}
     }else{patchJob(job.data.key,null);synced(job,o)}
   }
 }
@@ -482,7 +475,10 @@ function watchCustomer(id){
   el.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();el.blur()}};
 }
 const sub=()=>php(cart.items.reduce((s,p)=>s+p.qty*p.price,0));
-function stale(v){if(cart.status==='PAID'&&cart.originalIds?.includes(v.id))return false;return !state.menu.some(p=>p.id===v.id&&p.available&&p.price===v.price&&p.name===v.name)}
+function stale(v){
+  if(cart.status==='PAID'&&cart.originalIds?.includes(v.id))return false;
+  return !state.menu.some(p=>p.id===v.id&&p.available&&p.name===v.name&&extras(p.category,v.pref).every(o=>o[1]!==undefined)&&unitPrice(p,v.pref)===v.price);
+}
 let drawn=new Set();
 function drawCart(){
   const el=$('cart');if(!el||!selling)return;
@@ -524,19 +520,39 @@ function add(id){
   if(!v.pref)v.pref='Iced';v.qty=Math.min(999,v.qty+1);navigator.vibrate?.(8);changed();
 }
 const prefGroups=[['Regular','Less sugar','Extra sugar'],['Iced','Hot','Extra ice','Less ice']];
+/* Tùy chọn theo nhóm món: mỗi nhóm có các bộ {name,many,items:[[tên, giá thêm]]}. */
+// Tên tùy chọn đi chung trong pref và giá món là giá đã cộng, nên giỏ, hóa đơn, phiếu in và bảng đơn đang làm dùng chung một đường.
+const optionsOf=cat=>state.options?.[cat]||[];
+// Thực đơn và tùy chọn luôn được tải cùng nhau, để giá trên máy khớp với máy chủ.
+async function loadMenu(){const s=state,r=await api('categoryList');if(state!==s)return;state.menu=r.menu;state.menuCats=r.names;state.options=r.options;saveState()}
+const basePrefs=new Set(prefGroups.flat());
+function extras(cat,pref){
+  const all=new Map(optionsOf(cat).flatMap(g=>g.items));
+  return (pref||'').split(' · ').filter(k=>k&&!basePrefs.has(k)).map(k=>[k,all.get(k)]);
+}
+const extraSum=(cat,pref)=>php(extras(cat,pref).reduce((s,o)=>s+(o[1]||0),0));
+const unitPrice=(p,pref)=>php(p.price+extraSum(p.category,pref));
+const plus=v=>v?' <em>'+(v<0?'−':'+')+tag(Math.abs(v))+'</em>':'';
 function editCup(i){
   if(attempt)return;
-  const v=cart.items[i],parts=(v.pref||'Iced').split(' · ');
-  dialog('Customize one · '+esc(v.name),prefGroups.map((g,j)=>'<b>'+['Sugar','Preparation'][j]+'</b><div class="chips">'+g.map((k,m)=>`<label><input type="radio" name="pref${j}" value="${k}" ${(g.find(x=>parts.includes(x))||g[0])===k?'checked':''}><span>${k}</span></label>`).join('')+'</div>').join(''),'Apply to this drink',()=>{
-    const pref=[0,1].map(j=>$('content').querySelector('[name=pref'+j+']:checked').value).filter(k=>k!=='Regular').join(' · ');
+  const v=cart.items[i],parts=(v.pref||'Iced').split(' · '),p=state.menu.find(k=>k.id===v.id),cat=p?.category||'',sets=optionsOf(cat),base=php(v.price-extraSum(cat,v.pref));
+  const chips=(name,list,on,many)=>'<div class="chips'+(many?' many':'')+'">'+list.map(([k,a,value=k])=>`<label><input type="${many?'checkbox':'radio'}" name="${name}" value="${esc(value)}" ${on(value)?'checked':''}><span>${esc(k)}${plus(a)}</span></label>`).join('')+'</div>';
+  const has=g=>g.items.find(o=>parts.includes(o[0]))?.[0]||'';
+  dialog('Customize one · '+esc(v.name),sets.map((g,j)=>'<b>'+esc(g.name)+'</b>'+(g.many?chips('opt'+j,g.items,k=>parts.includes(k),true):chips('opt'+j,[['Regular',0,''],...g.items],k=>k===has(g)))).join('')+
+    prefGroups.map((g,j)=>'<b>'+['Sugar','Preparation'][j]+'</b>'+chips('pref'+j,g.map(k=>[k,0]),k=>(g.find(x=>parts.includes(x))||g[0])===k)).join('')+(sets.length?'<div id="cupPrice" aria-live="polite"></div>':''),'Apply to this item',()=>{
+    const pref=read();
     if(pref!==(v.pref||'')){
       const dest=cart.items.find(k=>k.id===v.id&&(k.pref||'')===pref);
       if(dest&&dest.qty>=999)throw Error('Quantity limit reached.');
-      v.qty--;if(dest)dest.qty++;else cart.items.push({...v,qty:1,pref});
+      v.qty--;if(dest)dest.qty++;else cart.items.push({...v,qty:1,pref,price:php(base+extraSum(cat,pref))});
       cart.items=cart.items.filter(k=>k.qty>0);
     }
     closeBox();changed();
   });
+  const picked=n=>[...$('content').querySelectorAll('[name='+n+']:checked')].map(b=>b.value);
+  const read=()=>[...[0,1].flatMap(j=>picked('pref'+j)).filter(k=>k!=='Regular'),...sets.flatMap((g,j)=>picked('opt'+j))].filter(Boolean).join(' · ');
+  const paint=()=>{const a=extraSum(cat,read());$('cupPrice').innerHTML=pair(a?money(base)+' '+(a<0?'−':'+')+' '+money(Math.abs(a)):'One item',money(php(base+a)),'total')};
+  if(sets.length){$('content').querySelector('form').onchange=paint;paint()}
 }
 function checkout(method=cash){
   if(!cart.items.length||cart.discount<0||cart.discount>sub()||cart.items.some(stale))throw Error('Check items and discount.');
@@ -582,7 +598,7 @@ async function sendAttempt(){
   catch(e){closeBox();if(state)drawCart();throw e}
   if(o.rejected){
     attempt=null;persist();closeBox();drawCart();
-    try{state.menu=await api('menu');filters();products();drawCart()}catch{}
+    try{await loadMenu();filters();products();drawCart()}catch{}
     throw Error(o.rejected);
   }
   delete cache.orders;forgetReports();
@@ -705,8 +721,42 @@ function edit(id){
 }
 const saveState=()=>{const {prior,priorTime,checking,...rest}=state;store('state',rest)};
 async function manageCats(){
-  const data=await api('categoryList');state.menu=data.menu;state.menuCats=data.names;saveState();category='';filters();products();
-  dialog('Categories',btn('newCat','＋ Add category','primary full')+data.names.map(n=>'<article class="row"><div class="grow"><b>'+esc(n)+'</b><small>'+state.menu.filter(v=>v.category===n).length+' items</small></div>'+btn('renameCat','Rename','',n)+btn('removeCat','Delete','plain bad',n)+'</article>').join(''));
+  await loadMenu();category='';filters();products();
+  dialog('Categories',btn('newCat','＋ Add category','primary full')+state.menuCats.map(n=>{
+    const c=state.menu.filter(v=>v.category===n).length,sets=optionsOf(n),o=sets.flatMap(g=>g.items);
+    return '<article class="catrow"><div class="row"><div class="grow"><b>'+esc(n)+'</b><small>'+c+(c===1?' item':' items')+'</small></div>'+btn('renameCat','Rename','plain',n)+btn('removeCat','Delete','plain bad',n)+'</div>'+
+      '<button type="button" class="full opts" data-act="catOptions" data-val="'+esc(n)+'"><span class="grow"><b>'+(o.length?'Options':'＋ Add options')+'</b><small>'+(o.length?o.map(([k,a])=>esc(k)+plus(a)).join(', '):'For example extra shot, nut milk')+'</small></span><span aria-hidden="true">›</span></button></article>';
+  }).join(''));
+}
+let og=null;
+function catOptions(cat){og={cat,sets:optionsOf(cat).map(g=>({...g,items:g.items.map(o=>[...o])}))};if(!og.sets.length)addSet();else drawOptions()}
+const addSet=()=>{keepOptions();og.sets.push({name:'',many:true,items:[['','']]});drawOptions('ogName'+(og.sets.length-1))};
+// Vẽ lại sau mỗi lần thêm, bớt dòng. Chữ đang gõ được đọc lại trước đó.
+function keepOptions(){og.sets.forEach((g,j)=>{if(!$('ogName'+j))return;g.name=val('ogName'+j);g.items=g.items.map((o,k)=>$('ogItem'+j+'_'+k)?[val('ogItem'+j+'_'+k),val('ogPrice'+j+'_'+k)]:o)})}
+function drawOptions(focus){
+  const top=$('modal').open?$('modal').scrollTop:0,many=og.sets.length>1;
+  dialog('Options · '+esc(og.cat),'<p class="muted">Shown when you customize an item in '+esc(og.cat)+'. The amount is added to the item price.</p>'+og.sets.map((g,j)=>'<article class="ogset"><div class="row">'+field('ogName'+j,'Set name',g.name,'maxlength="30" placeholder="'+(g.many?'Extras':'Milk')+'" autocomplete="off"').replace('<label>','<label class="grow">')+btn('ogDrop','Remove set','plain bad',j)+'</div>'+
+    '<div class="segment" id="ogKind'+j+'">'+btn('ogKind','Pick several',g.many?'active':'',j+'|1')+btn('ogKind','Pick one',g.many?'':'active',j+'|')+'</div><small>'+(g.many?'Added on top, such as an extra shot.':'Replaces the regular one, such as nut milk. "Regular" is always the first choice.')+'</small>'+
+    '<div class="ogrows">'+g.items.map((o,k)=>'<div class="ogrow"><input id="ogItem'+j+'_'+k+'" value="'+esc(o[0])+'" maxlength="40" aria-label="Option name" placeholder="'+(g.many?'Extra shot':'Nut milk')+'" autocomplete="off"><span class="ogprice"><i aria-hidden="true">+₱</i><input id="ogPrice'+j+'_'+k+'" value="'+esc(o[1])+'" inputmode="decimal" maxlength="8" aria-label="Added price" placeholder="0" autocomplete="off"></span><button type="button" class="plain bad" data-act="ogCut" data-val="'+j+'|'+k+'" aria-label="Remove option">×</button></div>').join('')+'</div>'+btn('ogMore','＋ Add option','plain',j)+'</article>').join('')+
+    btn('ogSet','＋ Add another set','full'),'Save options',saveOptions);
+  $('modal').scrollTop=top;pills();if(focus)$(focus)?.focus();
+}
+async function saveOptions(){
+  keepOptions();const seen=new Set(),sets=[];
+  for(const g of og.sets){
+    const items=g.items.filter(o=>o[0]||o[1]!=='').map(([name,price])=>{
+      name=name.replace(/\s+/g,' ');const n=price===''?0:/^\d+([.]\d{1,2})?$/.test(price)?Number(price):NaN,k=norm(name);
+      if(!name)throw Error('An option has a price but no name.');
+      if(!(n<1e6))throw Error('Check the price of "'+name+'".');
+      if(name.includes(' · ')||[...basePrefs].some(b=>norm(b)===k))throw Error('"'+name+'" is already used by the app. Choose another name.');
+      if(seen.has(k))throw Error('"'+name+'" is listed twice in this category.');
+      seen.add(k);return [name,n];
+    });
+    if(!items.length)continue;
+    if(!g.name)throw Error('Name the set that contains "'+items[0][0]+'".');
+    sets.push({name:g.name,many:g.many,items});
+  }
+  await api('saveOptions',{category:og.cat,sets});await manageCats();notice('Options saved for '+og.cat+'.',null,true);
 }
 function catForm(name){dialog(name?'Rename category':'Add category',field('catName','Category name',name,'required maxlength="50"'),'Save',()=>changeCat(name?'rename':'add',name,val('catName')))}
 async function changeCat(op,name,target){await api('changeCategory',{op,name,target,items:state.menu.filter(v=>v.category===name).map(p=>[p.id,p.version])});await manageCats()}
@@ -830,7 +880,7 @@ async function drawCal(){
     '<div class="calsum"><span class="same">Match '+(all.length-less.length-more.length)+'</span><span class="less">Short '+less.length+(less.length?' · '+signed(sum(less),tag):'')+'</span><span class="more">Over '+more.length+(more.length?' · '+signed(sum(more),tag):'')+'</span></div>'+
     '<div class="days">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(d=>'<small>'+d+'</small>').join('')+'<i></i>'.repeat(lead)+Array.from({length:n},(_,i)=>{
       const d=m+'-'+pad(i+1),v=days[d],g=v?.gap;return '<button type="button" data-act="calDay" data-val="'+d+'" class="'+(!v||g===null?'none':g<0?'less':g>0?'more':'same')+(d===calPick?' active':'')+'" '+(v?'':'disabled')+'><b>'+(i+1)+'</b><span>'+(!v?'':g===null?'?':g?signed(g,tag):'✓')+'</span></button>'}).join('')+'</div>'+
-    '<div class="calsay">'+(v?'<b>'+vn(calPick)+'</b>'+(v.counted===null?'':pair('Counted',money(v.counted)))+(v.need===null?'<small>The opening cash was not entered, so there is nothing to compare.</small>':pair('Expected',money(v.need)))+(v.gap===null?'':pair('Cash difference',v.gap?signed(v.gap,money):'Matches',v.gap?'bad':'good'))+(v.bank?pair('Bank difference',signed(v.bank,money),'bad'):'')+(v.why?'<p>'+esc(v.why)+'</p>':'')+'<div class="row">'+btn('slip','See slip','grow',calPick)+btn('reportDay','Day report','grow',calPick)+'</div>':'<small>Tap a day for details.</small>')+'</div>';
+    '<div class="calsay">'+(v?'<b>'+vn(calPick)+'</b>'+(v.counted===null?'':pair('Counted',money(v.counted)))+(v.need===null?'<small>The opening cash was not entered, so there is nothing to compare.</small>':pair('Expected',money(v.need)))+(v.gap===null?'':pair('Cash difference',v.gap?signed(v.gap,money):'Matches',v.gap?'bad':'good'))+(v.why?'<p>'+esc(v.why)+'</p>':'')+'<div class="row">'+btn('slip','See slip','grow',calPick)+btn('reportDay','Day report','grow',calPick)+'</div>':'<small>Tap a day for details.</small>')+'</div>';
 }
 /* ---------- Biểu đồ trong báo cáo ---------- */
 // Tính từ các dòng bán hàng có sẵn trong báo cáo, tổng các cột bằng doanh số POS gốc. Không gọi thêm máy chủ.
@@ -878,15 +928,15 @@ function reportHTML(r){
 function balancePanel(r){
   const head='<h2>Cash count</h2>';
   if(period!=='day')return '';
-  if(r.past&&(!r.balances||r.balances.every(v=>v===null)))return head+'<article><small>No balances were saved for this day.</small></article>';
-  if(!r.balances)return head+'<article><small>Balances could not be loaded. Reopen Reports to try again.</small></article>';
+  if(r.past&&(!r.balances||r.balances[0]===null&&r.balances[2]===null))return head+'<article><small>No cash count was saved for this day.</small></article>';
+  if(!r.balances)return head+'<article><small>The cash count could not be loaded. Reopen Reports to try again.</small></article>';
   const a=r.balances,show=v=>v===null?'—':money(v),live=!r.past&&!shut();
-  return head+(live?'<small>Enter the opening amounts here, each once. The closing amounts are filled in when you close the shift.</small>':'')+methods.map((name,k)=>
-    '<article><h3>'+name+'</h3>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k])))+pair('Income − expenses this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
+  return head+(live?'<small>Enter the opening cash here, once. The closing cash is filled in when you close the shift.</small>':'')+[0].map(k=>
+    '<article>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k])))+pair('Cash in − out this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
       pair('Actual closing',a[k+2]===null&&live?'<small>Filled when closing</small>':show(a[k+2]))+pair('Difference',a[k+8]?signed(a[k+8],money):a[k+8]===0?'Matches':'—',a[k+8]?'bad':'')+'</article>').join('');
 }
-function enterBalance(v){
-  const index=Number(v),day=report.label,label=['Opening cash','Opening bank balance'][index];
+function enterBalance(){
+  const index=0,day=report.label,label='Opening cash';
   dialog(label,amountField('saldo','Amount (₱) · '+vn(day))+'<p>You cannot change this after saving.</p>','Check and save',async()=>{
     const amount=number('saldo');
     if(!Number.isFinite(amount)||amount<0||amount>=1e12)throw Error('Enter an amount of 0 or more, with up to 2 decimals.');
@@ -1106,7 +1156,7 @@ async function freshen(){
     if(tab===1)return await loadOrders(pageNo);
     if(tab===3)return await ledger();
     if(tab===4)return await drawReport();
-    if(tab===2){const m=await api('menu');if(state!==active)return;state.menu=m;saveState();if(id===nav){filters();products()}return true}
+    if(tab===2){await loadMenu();if(state!==active)return;if(id===nav){filters();products()}return true}
     if(shut())await refreshState();if(state!==active)return;
     const r=await api('orderPage',{prior:false,q:'',day:'',page:0});if(state!==active)return;
     cache.orders=stamp(r);notePrior(r.prior);state.today=r.today;peek='';today();await watchBoard(true);return true;
@@ -1147,8 +1197,10 @@ const actions={
   type:v=>{cart.type=v;persist();drawCart()},
   clear:async()=>{if(await ask('Clear cart? Saved orders remain in Receipts.','Clear',true)){cart=blank();persist();$('cart').classList.remove('open');products();drawCart()}},
   refresh:async()=>{
-    state.menu=await api('menu');saveState();
-    if(await ask('Apply new prices and remove hidden items?','Apply')){cart.items=cart.items.flatMap(v=>{const p=state.menu.find(p=>p.id===v.id&&p.available);return p?[{...v,price:p.price,name:p.name}]:[]});persist()}
+    await loadMenu();
+    if(await ask('Apply new prices and remove hidden items?','Apply')){cart.items=cart.items.flatMap(v=>{const p=state.menu.find(p=>p.id===v.id&&p.available);if(!p)return [];
+      const gone=new Set(extras(p.category,v.pref).filter(o=>o[1]===undefined).map(o=>o[0])),pref=(v.pref||'').split(' · ').filter(k=>!gone.has(k)).join(' · ');return [{...v,pref,price:unitPrice(p,pref),name:p.name}]});
+      cart.items=cart.items.filter((v,i,a)=>{const first=a.find(k=>k.id===v.id&&(k.pref||'')===(v.pref||''));if(first===v)return true;first.qty=Math.min(999,first.qty+v.qty)});persist()}
     filters();products();drawCart();
   },
   save:()=>submitOrder('save'),pay:()=>submitOrder('pay'),retry:()=>submitOrder(),checkout:()=>checkout(),method:checkout,denom:v=>{$('received').value=v;calc()},
@@ -1170,7 +1222,7 @@ const actions={
     const o=orders.find(v=>v.id===id);if(!await ask('Permanently delete receipt #'+o.no+' and related records from Google Sheets?','Delete',true))return;
     await api('deleteInvoice',{id,version:o.version});if(cart.id===id){cart=blank();persist()}cache={};loadOrders(pageNo);
   },
-  edit,manageCats,newCat:()=>catForm(''),renameCat:catForm,
+  edit,manageCats,catOptions,ogSet:addSet,ogMore:j=>{keepOptions();og.sets[j].items.push(['','']);drawOptions('ogItem'+j+'_'+(og.sets[j].items.length-1))},ogCut:v=>{const [j,k]=v.split('|');keepOptions();og.sets[j].items.splice(k,1);if(!og.sets[j].items.length)og.sets[j].items.push(['','']);drawOptions()},ogDrop:j=>{keepOptions();og.sets.splice(j,1);drawOptions()},ogKind:v=>{const [j,k]=v.split('|');keepOptions();og.sets[j].many=!!k;drawOptions()},newCat:()=>catForm(''),renameCat:catForm,
   removeCat:async name=>{const n=state.menu.filter(v=>v.category===name).length;if(await ask('Delete category '+name+' and '+n+' items from the menu?','Delete',true))await changeCat('remove',name,'')},
   startShift,closeCount,goUnpaid:()=>{closeBox();nextFilter='UNPAID';go(1)},
   slip:async day=>showSlips(await api('slip',day?{day}:{})),cal:toggleCal,calMove:v=>{const [y,m]=calMonth.split('-').map(Number);calMonth=new Date(Date.UTC(y,m-1+Number(v),1)).toISOString().slice(0,7);calPick='';drawCal()},calDay:d=>{calPick=calPick===d?'':d;drawCal()},

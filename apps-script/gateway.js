@@ -9,7 +9,7 @@ const G={open:'Open',auto:'Auto-closed',closed:'Closed',orders:'Orders',items:'O
   viewOnly:'The register is closed, view only. To sell again, update the app and tap Reopen shift.',newShift:'SESSION: The shift has changed. Enter the PIN to continue.',badCount:'Check the closing amounts.',needWhy:'The cash does not match. Enter a reason.',
   money:n=>(n<0?'−':'')+'₱'+Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),
   t:{day:'Business day',open:'Opened',close:'Closed',again:'Reopened',before:'Closed before at',count:'Paid receipts',gross:'Gross sales',pos:'POS sales',outside:'Outside POS sales',sales:'Total sales',income:'Other income',refund:'Refunds',expense:'Expenses',netCash:'Net cash',netBank:'Net transfers',unpaid:'Outstanding',
-    openCash:'Opening cash',expCash:'Expected cash',cash:'Counted cash',gapCash:'Cash difference',why:'Reason',openBank:'Opening bank balance',expBank:'Expected bank balance',bank:'Closing bank balance',gapBank:'Bank difference',same:'Matches'}};
+    openCash:'Opening cash',expCash:'Expected cash',cash:'Counted cash',gapCash:'Cash difference',why:'Reason',same:'Matches'}};
 const REMOTE={
   openCounter:pin=>{
     const session=unlock_(pin);
@@ -22,6 +22,7 @@ const REMOTE={
     if(action==='slip')return through_(token,db=>slip_(db,data||{}));
     if(action==='gaps')return through_(token,db=>gaps_(db,data||{}));
     if(action==='closeInfo')return closeInfo_(token);
+    if(action==='saveOptions')return through_(token,db=>saveOptions_(db,data||{}));
     if(action==='report'&&data&&data.day)return dayReport_(token,data);
     if(action==='making')return making_(token);
     if(action==='made')return made_(token,data);
@@ -148,7 +149,7 @@ function closedInfo_(){
   const [,,open,end,status]=viewRow_;
   return {day:fmt_(open),time:end instanceof Date?fmt_(end,'HH:mm'):'',auto:status===G.auto,same:fmt_(open)>=bizDay_()};
 }
-function init_(token){if(!viewRow_&&viewing_())viewPatch_('init');return {...api(token,'init'),closed:closedInfo_()}}
+function init_(token){if(!viewRow_&&viewing_())viewPatch_('init');return {...api(token,'init'),options:options_,closed:closedInfo_()}}
 // Mở ca từ màn hình quầy đã đóng. Cùng ngày bán hàng thì mở lại đúng ca vừa chốt và phải nhập PIN.
 function startShift_(token,pin){
   const session=locked_(()=>{
@@ -208,15 +209,15 @@ function closeCounter_(token,pin,expected,count){return locked_(()=>{
   let b=balances_(db,day),why='';
   if(count){
     const has=v=>v!==null&&v!==undefined;
-    check_(validBalance_(count.cash)&&[count.bank,count.openCash,count.openBank].every(v=>!has(v)||validBalance_(v)),G.badCount);
+    // Chỉ đếm tiền mặt. Bản app cũ còn gửi số dư ngân hàng thì bỏ qua.
+    check_(validBalance_(count.cash)&&(!has(count.openCash)||validBalance_(count.openCash)),G.badCount);
     const key='balance.'+day,a=JSON.parse(p.getProperty(key)||'[null,null,null,null]');
     if(b[0]===null&&has(count.openCash))a[0]=cents_(count.openCash);
-    if(b[1]===null&&has(count.openBank))a[1]=cents_(count.openBank);
     const open=b[0]===null?a[0]:b[0];why=str_(count.why||'',150).replace(/\s+/g,' ');
     check_(open===null||!has(open)||why||cents_(count.cash-open-b[4])===0,G.needWhy);
-    a[2]=cents_(count.cash);a[3]=has(count.bank)?cents_(count.bank):null;
+    a[2]=cents_(count.cash);a[3]=null;
     // Ô trống phải xóa trong bảng trước, nếu không syncBalances_ sẽ lấy lại số cũ.
-    if(a[3]===null){const d=dailyRow_(db,day);d.s.getRange(d.i,12).setValue('')}
+    const d=dailyRow_(db,day);d.s.getRange(d.i,12).setValue('');
     p.setProperty(key,JSON.stringify(a));b=balances_(db,day);
   }
   const col=slipColumn_(sheet),old=String(sheet.getRange(last,col).getValue());
@@ -239,7 +240,6 @@ function balanceText_(b,why){
   const t=G.t,m=G.money,out=[],put=(k,v)=>{if(v!==null&&v!==undefined)out.push([k,m(v)])};
   if(b&&b[2]!==null){put(t.openCash,b[0]);put(t.expCash,b[6]);put(t.cash,b[2]);if(b[8]!==null)out.push([t.gapCash,b[8]?(b[8]>0?'+':'')+m(b[8]):t.same])}
   if(why)out.push([t.why,why]);
-  if(b&&b[3]!==null){put(t.openBank,b[1]);put(t.expBank,b[7]);put(t.bank,b[3]);if(b[9]!==null)out.push([t.gapBank,b[9]?(b[9]>0?'+':'')+m(b[9]):t.same])}
   return out;
 }
 function slipText_(row,now,p,b,why,old){
@@ -271,12 +271,92 @@ function gaps_(db,x){
   const s=sheet_(db,G.daily),n=s.getLastRow()-1,days={};if(n<1)return days;
   const num=v=>typeof v==='number'?v:null;
   for(const r of s.getRange(2,1,n,18).getValues()){
-    if(!(r[0] instanceof Date))continue;const day=fmt_(r[0]);if(day.slice(0,7)!==x.month||num(r[10])===null&&num(r[11])===null)continue;
-    days[day]={counted:num(r[10]),need:num(r[14]),gap:num(r[16]),bank:num(r[17]),why:''};
+    if(!(r[0] instanceof Date))continue;const day=fmt_(r[0]);if(day.slice(0,7)!==x.month||num(r[10])===null)continue;
+    days[day]={counted:num(r[10]),need:num(r[14]),gap:num(r[16]),why:''};
   }
   const t=sheet_(db,SHIFT_TAB),k=t.getLastRow()-1,at=k<1?-1:t.getRange(1,1,1,t.getLastColumn()).getValues()[0].indexOf(G.slip);
   if(at>=0){const open=t.getRange(2,3,k,1).getValues();t.getRange(2,at+1,k,1).getValues().forEach(([v],i)=>{const d=v&&open[i][0] instanceof Date&&days[fmt_(open[i][0])],w=d&&slipLines_(String(v)).find(a=>a[0]===G.t.why);if(w)d.why=w[1]})}
   return days;
+}
+// ----- Tùy chọn theo nhóm món -----
+// Mỗi nhóm một dòng trong bảng Settings: menuOptions | {"category":"Coffee","sets":[{"name":"Extras","many":true,"items":[["Extra shot",30]]}]}.
+// Tên tùy chọn đi chung trong cột Drink options, sau độ ngọt và cách pha: "Less sugar · Iced · Extra shot". Đơn giá là giá món cộng các tùy chọn.
+const OPTION_ROW='menuOptions',SEP=' · ',SUGAR=['Less sugar','Extra sugar'],PREP=['Iced','Hot','Less ice','Extra ice'];
+let options_={};
+function readOptions_(config){
+  const out={};
+  for(const [k,v] of config)if(k===OPTION_ROW)try{const o=JSON.parse(v);if(o.sets.length)out[o.category]=o.sets}catch(e){}
+  return out;
+}
+// Tách phần độ ngọt, cách pha và phần tùy chọn thêm.
+function splitPref_(value){
+  const a=String(value||'').split(SEP).filter(Boolean),base=[];
+  if(SUGAR.includes(a[0]))base.push(a.shift());
+  if(PREP.includes(a[0]))base.push(a.shift());
+  return {base:base.join(SEP),extra:a};
+}
+// Tổng tiền cộng thêm. Trả về null nếu có tùy chọn không còn, bị lặp, hoặc chọn hai món trong bộ chỉ được chọn một.
+function extraPrice_(category,extra){
+  const sets=options_[category]||[],left=new Set(extra);let sum=0;
+  if(left.size!==extra.length)return null;
+  for(const g of sets){
+    const hit=g.items.filter(i=>left.has(i[0]));if(!g.many&&hit.length>1)return null;
+    for(const [name,price] of hit){left.delete(name);sum+=price}
+  }
+  return left.size?null:cents_(sum);
+}
+// Mã.gs gọi khi ghi đơn: món trong thực đơn với giá đã cộng tùy chọn của dòng này.
+function priced_(db,p,v){
+  const extra=splitPref_(v.pref).extra;if(!p||!extra.length)return p;
+  const add=extraPrice_(p.category,extra);return add===null?null:{...p,price:cents_(p.price+add)};
+}
+// Mã.gs gọi khi sửa bill đã thu: giữ giá trên bill cũ, kể cả khi giá món hay tùy chọn đã đổi.
+function pricedEdit_(db,lines,p,v){
+  const {extra}=splitPref_(v.pref),key=a=>a.slice().sort().join(SEP),mine=lines.filter(i=>i.id===v.id);
+  const same=mine.find(i=>i.price===v.price&&key(splitPref_(i.pref).extra)===key(extra));if(same)return same;
+  for(const i of mine){
+    const cat=p?p.category:i.category,was=extraPrice_(cat,splitPref_(i.pref).extra),add=extraPrice_(cat,extra);
+    if(was!==null&&add!==null&&cents_(i.price-was+add)===v.price)return {...i,price:v.price};
+  }
+  return priced_(db,p,v);
+}
+// Nối tùy chọn vào các hàm của Mã.gs, chỉ có hiệu lực trong lần gọi này.
+function optionsOn_(){
+  const list=categoryList_,change=changeCategory_,order=order_,edit=propose_,pref=cupPref_,load=db=>{options_=readOptions_(rows_(db,'Settings'))};
+  categoryList_=(db,menu,config=rows_(db,'Settings'))=>{options_=readOptions_(config);return {...list(db,menu,config),options:options_}};
+  // Chỉ đọc Settings khi đơn có tùy chọn. Đơn thường vẫn nhanh như trước.
+  const need=(db,x)=>{if(Array.isArray(x.items)&&x.items.some(v=>v&&splitPref_(v.pref).extra.length))load(db)};
+  order_=(db,x,paid)=>{need(db,x);return order(db,x,paid)};
+  propose_=(db,x)=>{load(db);return edit(db,x)};
+  cupPref_=value=>{const {base,extra}=splitPref_(value);if(!extra.length)return pref(value);if(base)pref(base);return value};
+  // Đổi tên nhóm thì tùy chọn đi theo, xóa nhóm thì xóa luôn.
+  changeCategory_=(db,x)=>{
+    const commit=commit_,steps=[],target=x.op==='remove'?'':String(x.target||'').trim();
+    rows_(db,'Settings').forEach(([k,v],i)=>{
+      if(k!==OPTION_ROW)return;let o;try{o=JSON.parse(v)}catch(e){return}
+      if(x.op!=='add'&&o.category===x.name){if(target!==x.name)steps.push(['Settings',i+2,[target?[k,JSON.stringify({...o,category:target})]:['','']]])}
+      else if(target&&o.category===target)steps.push(['Settings',i+2,[['','']]]);
+    });
+    commit_=(d,a)=>commit(d,[...a,...steps]);
+    try{return change(db,x)}finally{commit_=commit}
+  };
+}
+function saveOptions_(db,x){
+  const cfg=rows_(db,'Settings'),{names}=categoryList_(db,undefined,cfg),seen=new Set(),norm=v=>v.toLowerCase();
+  check_(names.includes(x.category),'Category changed. Reopen Categories.');
+  check_(Array.isArray(x.sets)&&x.sets.length<=10,'Too many option sets.');
+  const sets=x.sets.map(g=>{
+    check_(g&&typeof g.many==='boolean'&&Array.isArray(g.items)&&g.items.length>0&&g.items.length<=30,'Check the options.');
+    return {name:str_(g.name,30,true),many:g.many,items:g.items.map(i=>{
+      const name=str_(Array.isArray(i)?i[0]:'',40,true).replace(/\s+/g,' '),k=norm(name);
+      check_(!name.includes(SEP.trim())&&!['Regular',...SUGAR,...PREP].some(b=>norm(b)===k),'"'+name+'" is already used by the app. Choose another name.');
+      check_(!seen.has(k),'"'+name+'" is listed twice in this category.');seen.add(k);
+      return [name,amount_(i[1],0,999999)];
+    })};
+  });
+  let at=-1;cfg.forEach(([k,v],i)=>{if(k===OPTION_ROW&&at<0)try{if(JSON.parse(v).category===x.category)at=i}catch(e){}});
+  if(at>=0||sets.length)commit_(db,[['Settings',(at<0?cfg.length:at)+2,[sets.length?[OPTION_ROW,JSON.stringify({category:x.category,sets})]:['','']]]]);
+  return categoryList_(db);
 }
 // Tìm và lọc hóa đơn trên máy chủ, vì danh sách chỉ tải từng trang 30 bill.
 function plain_(v){return String(v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d')}
@@ -357,6 +437,7 @@ function doPost(e){
   try{
     const {fn,args}=JSON.parse(e.postData.contents);
     check_(Object.prototype.hasOwnProperty.call(REMOTE,fn)&&Array.isArray(args),'Invalid request.');
+    optionsOn_();
     return reply_({ok:true,result:REMOTE[fn](...args)});
   }catch(err){return reply_({ok:false,error:String(err&&err.message||err)})}
 }

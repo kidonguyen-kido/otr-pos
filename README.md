@@ -9,6 +9,8 @@ App bán hàng cài được trên Android, iPhone và iPad (PWA), dùng chung G
 - Đơn đang làm (v1.1.0): màn hình Sales hiện đơn chưa xong của mọi máy, không có tiền. `making` đọc danh sách, `made` ghi dấu tích vào thuộc tính `made` của script (không ghi vào sheet, sang ca mới thì trống), `pulse` cho các máy biết có gì mới. `itemSign` trong `app.js` và `itemSign_` trong `gateway.js` phải giống nhau.
 - Báo cáo ngày cũ: app gửi `report` kèm `day`, `dayReport_` trong cổng chỉ đọc, không tạo dòng mới.
 - Tên khách: app gửi `customer` (tối đa 60 ký tự, có thể trống) khi lưu hoặc thu tiền. `Mã.gs` ghi vào cột U `Customer` của bảng Orders, đừng xóa cột này.
+- Tùy chọn theo nhóm món (v1.2.1): quản lý ở Menu > Categories, mỗi nhóm một dòng `menuOptions` trong bảng Settings. Tên tùy chọn nằm trong `pref`, đơn giá đã cộng tùy chọn. Máy chủ tính lại giá ở `priced_` và `pricedEdit_` trong cổng, `Mã.gs` gọi hai hàm này khi ghi đơn và khi sửa bill.
+- Từ v1.2.1 chỉ đếm tiền mặt lúc chốt ca, số dư ngân hàng không còn được điền.
 - `apps-script/cash-balance.js`: tiền đầu ngày, cuối ngày (cột I:S của Daily_Reports), nằm ở tệp `cash-balance.gs` riêng trong script.
 
 Không đưa dữ liệu bán hàng, mã PIN hay Script Properties vào repo này.
