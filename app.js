@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.2.2';
+const VERSION='v1.2.3';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -272,7 +272,7 @@ function showSlips(r,shop=state.settings.name,fresh=false){
 // Trước giờ mở (máy chủ quyết định) vẫn mở sớm được, nhưng phải bấm nút và xác nhận.
 const early=()=>!!state?.closed?.opens&&Date.now()+(auth?.offset||0)<state.closed.opens,opensAt=()=>state.closed.openAt.replace(/^0/,'')+' AM';
 const shut=()=>!!state?.closed,shutText='The register is closed, view only. Use the button on the Sales screen to open it.';
-const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','fixBalance','sendNow','dropJob','fixJob','madeIt','remake']);
+const LOCKED=new Set(['newOrder','resume','reopen','checkout','pay','save','retry','propose','settlement','cancel','deleteInvoice','refund','changeMethod','entry','quickEntry','editEntry','void','edit','manageCats','enterBalance','fixBalance','sendNow','dropJob','fixJob','madeIt','remake']);
 let shutAt=0;
 function paintShut(){
   document.documentElement.classList.toggle('shut',shut());shutAt=Date.now();
@@ -648,7 +648,7 @@ function invoiceCard(o){
     <small>${vn(o.day)} · ${o.time} · ${esc(o.method||o.type)}</small><div class="row"><strong class="grow">${money(o.total)}</strong>${current?'<span class="hint"></span>':''}</div>`;
   return `<article class="bill">${current?`<details data-bill="${esc(o.id)}"><summary>${head}</summary><div class="items" aria-live="polite"></div></details>`:head}<div class="row acts">
     ${btn('deleteInvoice','Delete','plain bad',o.id)}${o.status==='UNPAID'?btn('cancel','Cancel','plain bad',o.id)+btn('reopen','Open order','',o.id):
-      (o.pending?btn('settlement','Settle balance','primary',o.pending):o.status==='PAID'?btn('reopen','Edit order','',o.id):'')+(o.status==='PAID'&&!o.pending&&o.total?btn('refund','Refund','plain bad',o.id):'')+btn('view','View / Print','',o.id)}</div></article>`;
+      (o.pending?btn('settlement','Settle balance','primary',o.pending):o.status==='PAID'?btn('reopen','Edit order','',o.id):'')+(o.status==='PAID'&&!o.pending?btn('changeMethod','Payment','',o.id):'')+(o.status==='PAID'&&!o.pending&&o.total?btn('refund','Refund','plain bad',o.id):'')+btn('view','View / Print','',o.id)}</div></article>`;
 }
 document.addEventListener('toggle',async e=>{
   const box=e.target;
@@ -695,8 +695,20 @@ function showReceipt(o,update){
   $('printer').innerHTML=o.no?html:'';
   const fresh=!o.no,mark=fresh||update?'<div class="done"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25"/><path d="M15 27l8 8 15-17" '+(update?'style="animation:none"':'')+'/></svg><b>'+(update?'Order saved #'+esc(o.no):'Paid'+(o.change?' · Change '+money(o.change):''))+'</b></div>':'';
   dialog('Receipt',mark+html+'<div class="row">'+btn('close','Done','grow')+btn('print',o.no?'Print / Save PDF':'Waiting for number…','primary grow')+'</div>');
+  // Chỉ hiện trên màn hình, không in ra giấy.
+  if(o.paidLog)$('content').querySelector('.paper').insertAdjacentHTML('afterend',o.paidLog.map(v=>'<small class="was-entry">Payment changed '+esc(v.at)+' · '+esc(v.from)+' → '+esc(v.to)+'</small>').join(''));
   $('content').querySelector('[data-act=print]').disabled=!o.no;
   receipt=o.id;if(update)$('modal').scrollTop=scroll;
+}
+// Đổi phương thức của hóa đơn đã trả. Số tiền không đổi.
+async function changeMethod(id){
+  const o=await api('detail',{id}),key=uuid(),to=methods.find(m=>m!==o.method),past=orders.find(v=>v.id===id)?.day<state.today;
+  if(o.status!=='PAID'||o.pending)return notice('Only a paid receipt can be changed.');
+  dialog('Change payment · #'+esc(o.no),(o.adjusted?'':pair('Amount',money(o.total)))+pair('Now',esc(o.method))+pair('Change to',esc(to),'total')+(o.adjusted?'<p class="muted">Only the original payment changes. What was collected or refunded when the order was edited stays as it is.</p>':'')+(past?'<p class="muted">The shift of that past day is closed: its totals and closing slip are recalculated, the counted cash stays the same.</p>':'')+
+    (to===bank?tick('got','Bank transfer received in full').replace('<input','<input required'):''),'Change to '+esc(to.toLowerCase()),async()=>{
+    await api('changeMethod',{id,key,from:o.method,to});
+    cache={};peek='';closeBox();loadOrders(pageNo);notice('Receipt #'+o.no+' is now '+to.toLowerCase()+'.',null,true);
+  });
 }
 function reason(action,id){
   const o=orders.find(v=>v.id===id);
@@ -806,14 +818,15 @@ function entryNote(v){
 }
 function editEntry(id){
   const v=cache.ledger?.find(v=>v.id===id);if(!v)return notice('Refresh the list and try again.');
-  const {desc,log}=entryParts(v.note),open=v.day===state.today,cats=state.categories[v.type];
-  dialog(v.type==='INCOME'?'Edit income':'Edit expense',field('date','Business day',v.day,'type="date" readonly')+select('cat','Category',cats.includes(v.category)?cats:[v.category,...cats],v.category)+
-    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',desc,'maxlength="300" required')+select('via','Method',methods,v.method)+(open?'':'<p>This shift is closed and its cash was counted, so only the category and description can be changed.</p>')+(log.length?entryNote(v).replace(/^<p>[^]*?<\/p>/,''):''),'Save changes',async()=>{
-    await api('editEntry',{id,category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via'),old:[v.category,desc,v.amount,v.method]});
+  const {desc,log}=entryParts(v.note),cats=state.categories[v.type];
+  dialog(v.type==='INCOME'?'Edit income':'Edit expense',field('date','Business day',v.day,'type="date" required min="'+shiftDay(state.today,-365)+'" max="'+state.today+'"')+select('cat','Category',cats.includes(v.category)?cats:[v.category,...cats],v.category)+
+    amountField('amount','Amount (₱)',v.amount)+field('desc','Description',desc,'maxlength="300" required')+select('via','Method',methods,v.method)+'<p class="muted" id="dayHint"></p>'+(log.length?entryNote(v).replace(/^<p>[^]*?<\/p>/,''):''),'Save changes',async()=>{
+    await api('editEntry',{id,category:val('cat'),amount:number('amount'),note:val('desc'),method:val('via'),day:val('date'),oldDay:v.day,old:[v.category,desc,v.amount,v.method]});
     delete cache.ledger;forgetReports();peek='';closeBox();ledger();notice('Entry updated.',null,true);
   });
   $('content').insertAdjacentHTML('beforeend',btn('void','Void this entry','plain bad full',id));
-  if(!open)$('amount').disabled=$('via').disabled=true;
+  const hint=()=>{const d=val('date');$('dayHint').textContent=(d&&d!==v.day?'This entry will be listed and counted on '+vn(d)+'. ':'')+(v.day<state.today||d&&d<state.today?'The shift of that past day is closed: its totals and closing slip are recalculated, the counted cash stays the same.':'')};
+  $('date').oninput=hint;hint();
 }
 function entry(type,v={}){
   const id=uuid();
@@ -1260,7 +1273,7 @@ const actions={
     cart=blank();persist();delete cache.orders;go(1);if(o.pending)await settlement(o.pending);
   },
   orderPage:p=>{loadOrders(+p);window.scrollTo(0,0)},reopen,settlement,view:async id=>showReceipt(await api('detail',{id})),print:()=>window.print(),
-  refund:id=>reason('refund',id),void:id=>reason('void',id),editEntry,
+  refund:id=>reason('refund',id),void:id=>reason('void',id),editEntry,changeMethod,
   cancel:async id=>{
     if(attempt?.data.id===id)return notice('Check the pending transaction first.');
     if(!await ask('Cancel unpaid order?','Cancel order',true))return;

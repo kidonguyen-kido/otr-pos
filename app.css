@@ -285,7 +285,7 @@ html[data-theme=dark]{--okbg:#1f3d2d;--badbg:#4d211c;--warnbg:#4a3713;--warn:#ff
 #content article h3{margin:0 0 4px;font-size:17px}
 .gap{display:flex;align-items:center;gap:12px;margin:10px 0 2px;padding:12px 16px;border-radius:16px}.gap span{flex:1}.gap strong{font-size:21px}
 .gap.same,.cal .same{background:var(--okbg);color:var(--good)}.gap.less,.cal .less{background:var(--badbg);color:var(--bad)}.gap.more,.cal .more{background:var(--warnbg);color:var(--warn)}
-.paper.slip .pair b{text-align:right;overflow-wrap:anywhere}.paper.slip+.paper.slip{margin-top:14px}
+.paper.slip .pair{flex-wrap:wrap;gap:0 12px}.paper.slip .pair span{flex:1 0 auto;text-align:left}.paper.slip .pair b{text-align:right;overflow-wrap:anywhere;margin-left:auto}.paper.slip+.paper.slip{margin-top:14px}
 #content .daypick b{text-align:center;font-size:18px}
 #cashTools{margin:10px 0 14px}#cashTools:empty{display:none}.cashrow button{padding:8px 10px;white-space:nowrap}.cashrow svg{width:20px;height:20px;flex:none}.cashrow .active{background:var(--fill);border-color:var(--fill);color:#fff8ea}
 .cal{overflow:hidden;margin:12px 0 0;animation:rise .3s var(--out) both}.cal h3{margin:0;font-size:18px}.cal>.row button{width:46px;padding:0;font-size:24px}.calsum{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.calsum span{padding:4px 11px;border-radius:99px;font-size:14px;font-weight:600}
@@ -296,7 +296,7 @@ html[data-theme=dark]{--okbg:#1f3d2d;--badbg:#4d211c;--warnbg:#4a3713;--warn:#ff
 .sync.shut::before{background:#ffb09a;border-radius:2px}
 .shutcard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:20px;border-radius:24px}.shutcard h2{margin:0}.shutcard p{margin:4px 0}.shutcard .grow{flex:1 1 220px}.shutcard>.row{flex:1 1 100%;margin-top:8px}
 .sign{position:relative;padding-top:20px}.sign::before{content:"";position:absolute;left:50%;top:0;width:32px;height:32px;margin-left:-16px;border:2px solid var(--muted);border-width:2px 0 0 2px;transform:rotate(45deg)}.sign i{position:relative;display:block;padding:9px 13px;border-radius:12px;background:var(--fill);color:#fff8ea;font:700 17px/1.2 Heading,system-ui,sans-serif;transform-origin:50% -18px;animation:sway 3.6s ease-in-out infinite}@keyframes sway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
-.shut :is([data-act=entry],[data-act=quickEntry],[data-act=editEntry],[data-act=edit],[data-act=manageCats],[data-act=deleteInvoice],[data-act=cancel],[data-act=reopen],[data-act=refund],[data-act=settlement],[data-act=dropJob],[data-act=fixJob]),.shut #quick{display:none}
+.shut :is([data-act=changeMethod],[data-act=entry],[data-act=quickEntry],[data-act=editEntry],[data-act=edit],[data-act=manageCats],[data-act=deleteInvoice],[data-act=cancel],[data-act=reopen],[data-act=refund],[data-act=settlement],[data-act=dropJob],[data-act=fixJob]),.shut #quick{display:none}
 .shut .launch{grid-template-columns:1fr}.shut #today{grid-template:auto/1fr 1fr}
 @media(prefers-reduced-motion:reduce){.sign i,.bigpay,.cal{animation:none}}
 /* v1.2.1: tùy chọn theo nhóm món */
