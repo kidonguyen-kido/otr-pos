@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='v1.2.3';
+const VERSION='v1.2.4';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
@@ -718,8 +718,8 @@ function reason(action,id){
   });
 }
 async function settlement(key){
-  const r=await api('request',{key}),d=php(r.total-r.old);
-  dialog('Adjust receipt',pair('Old total',money(r.old))+pair('New total',money(r.total))+pair(d<0?'Refund due':'Collect balance',money(Math.abs(d)),'total')+(d?select('settleMethod','Method',methods):''),
+  const r=await api('request',{key}),d=php(r.total-r.old),o=orders.find(v=>v.id===r.id)||await api('detail',{id:r.id}),past=d&&o.day<state.today;
+  dialog('Adjust receipt',pair('Old total',money(r.old))+pair('New total',money(r.total))+pair(d<0?'Refund due':'Collect balance',money(Math.abs(d)),'total')+(d?select('settleMethod','Method',methods,past?o.method:undefined):'')+(past?'<p class="muted">'+'This is counted on '+vn(o.day)+', the day of the receipt, not today. The totals and closing slip of that day are recalculated.'+'</p>':''),
     d<0?'Confirm refund':d>0?'Confirm collected':'Confirm update',async()=>{
       const o=await api('settle',{...r,confirmed:true,method:d?val('settleMethod'):''});
       cache={};go(1);showReceipt(o);

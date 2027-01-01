@@ -8,7 +8,7 @@ const G={open:'Open',auto:'Auto-closed',closed:'Closed',orders:'Orders',items:'O
   ledger:'Transactions',
   e:{cannot:'This entry cannot be edited.',voided:'This entry was voided.',stale:'This entry was changed on another device. Refresh and try again.',check:'Check the category and the method.',day:'Choose a business day within the last year, up to today.',
     gone:'Receipt not found. Refresh the list.',notPaid:'Only a paid receipt without an open edit can be changed.',staleBill:'This receipt was changed on another device. Refresh and try again.',
-    edited:'Edited',was:'was',dayWas:'day',income:'Income',expense:'Expense',bill:'Receipt',outside:'Outside POS sales'},
+    edited:'Edited',was:'was',dayWas:'day',income:'Income',expense:'Expense',bill:'Receipt',changed:'edited',doneAt:'edited at',outside:'Outside POS sales'},
   slip:'Closing slip',slipNote:'Written by the app when the shift is closed, and read back to show the slip. Do not edit by hand.',
   viewOnly:'The register is closed, view only. To sell again, update the app and tap Reopen shift.',newShift:'SESSION: The shift has changed. Enter the PIN to continue.',badCount:'Check the closing amounts.',needWhy:'The cash does not match. Enter a reason.',
   money:n=>(n<0?'−':'')+'₱'+Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),
@@ -509,6 +509,25 @@ function changeMethod_(db,x){
   commit_(db,[[G.orders,i+2,[r]],[REV,s.getLastRow()+1,[[key,id,o.version,r[9],r[9],JSON.stringify(was),'METHOD',now,now,x.to]]]]);
   settleFix_(db);return detail_(db,id);
 }
+// ----- Sửa bill của ngày cũ -----
+// Khoản thu thêm hay hoàn lại thuộc ngày bán và ca đã thu tiền của bill đó, không phải ngày đang sửa. Giờ sửa thật được ghi ở cuối mô tả.
+function backdate_(db,steps){
+  const step=steps.find(s=>s[0]===G.ledger);if(!step)return steps;
+  const row=step[2][0],o=rows_(db,G.orders).find(r=>r[0]===row[8]),e=G.e;
+  if(!o||!(o[3] instanceof Date&&o[4] instanceof Date)||fmt_(o[3])===fmt_(row[1]))return steps;
+  row[5]+=' · '+e.doneAt+' '+fmt_(row[10],'HH:mm dd/MM/yyyy');row[1]=date_(fmt_(o[3]));row[2]=o[4];row[10]=o[4];
+  markFix_([closedAt_(shiftList_(db),o[4])],e.bill+' #'+o[1]+' '+e.changed+' · '+(row[3]==='INCOME'?'+':'−')+G.money(row[6])+' '+row[7]);
+  return steps;
+}
+// Chỉ có hiệu lực trong lần gọi này. Gọi sau nearSetup_ để phần tính lại ca vẫn đọc đủ bảng.
+function backSetup_(){
+  const settle=settle_;
+  settle_=(db,x)=>{
+    settleFix_(db);const commit=commit_;let o;commit_=(d,steps)=>commit(d,backdate_(d,steps));
+    try{o=settle(db,x)}finally{commit_=commit}
+    settleFix_(db);return o;
+  };
+}
 // ----- Tính lại ca đã chốt -----
 // Dòng ca đã chốt và phiếu chốt là số lưu sẵn. Sửa một khoản thuộc ca đó thì tính lại từ bảng đơn và thu chi. Tiền đã đếm giữ nguyên.
 // Việc cần làm được ghi vào thuộc tính shiftFix trước khi sửa, nên lỡ đứt giữa chừng thì lần sau làm nốt.
@@ -709,7 +728,7 @@ function doPost(e){
   try{
     const {fn,args}=JSON.parse(e.postData.contents);
     check_(Object.prototype.hasOwnProperty.call(REMOTE,fn)&&Array.isArray(args),'Invalid request.');
-    optionsOn_();nearSetup_();
+    optionsOn_();nearSetup_();backSetup_();
     return reply_({ok:true,result:REMOTE[fn](...args)});
   }catch(err){return reply_({ok:false,error:String(err&&err.message||err)})}
 }
