@@ -9,7 +9,7 @@ const G={open:'Open',auto:'Auto-closed',closed:'Closed',orders:'Orders',items:'O
   viewOnly:'The register is closed, view only. To sell again, update the app and tap Reopen shift.',newShift:'SESSION: The shift has changed. Enter the PIN to continue.',badCount:'Check the closing amounts.',needWhy:'The cash does not match. Enter a reason.',
   money:n=>(n<0?'−':'')+'₱'+Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),
   t:{day:'Business day',open:'Opened',close:'Closed',again:'Reopened',before:'Closed before at',count:'Paid receipts',gross:'Gross sales',pos:'POS sales',outside:'Outside POS sales',sales:'Total sales',income:'Other income',refund:'Refunds',expense:'Expenses',netCash:'Net cash',netBank:'Net transfers',unpaid:'Outstanding',
-    openCash:'Opening cash',expCash:'Expected cash',cash:'Counted cash',gapCash:'Cash difference',why:'Reason',same:'Matches'}};
+    openCash:'Opening cash',expCash:'Expected cash',cash:'Counted cash',gapCash:'Cash difference',why:'Reason',same:'Matches',autoCash:'Closing cash, calculated',counted:'Cash count',check:'Auto check',see:'To check'}};
 const REMOTE={
   openCounter:pin=>{
     const session=unlock_(pin);
@@ -26,7 +26,7 @@ const REMOTE={
     if(action==='report'&&data&&data.day)return dayReport_(token,data);
     if(action==='making')return near_(todayPlan_(),()=>making_(token));
     if(action==='fixOpening')return through_(token,db=>fixOpening_(db,data||{}));
-    if(action==='balances'){const r=api(token,action,data);return {...r,fix:openFix_(r.day)}}
+    if(action==='balances'){const r=api(token,action,data);return viewing_()&&viewRow_&&viewRow_[4]===G.auto?{...r,values:uncounted_(r.values),auto:true,fix:openFix_(r.day)}:{...r,fix:openFix_(r.day)}}
     if(action==='made')return made_(token,data);
     if(action==='editEntry')return editEntry_(token,data);
     if(!ORDER_WRITES.includes(action))return api(token,action,data);
@@ -236,6 +236,50 @@ function closeCounter_(token,pin,expected,count){return locked_(()=>{
   return {time:fmt_(now,'HH:mm'),count:totals[0],net:totals[7],day,lines:slipLines_(text)};
 })}
 // Cột phiếu chốt nằm sau cột cuối đang dùng, tạo tiêu đề ở lần dùng đầu.
+// ----- Ca tự đóng lúc 02:00 (Mã.gs gọi autoSlip_ ngay sau khi ghi dòng chốt) -----
+// Không có ai đếm tiền, nên tiền cuối ngày là số tính ra: đầu ngày + thu - chi. Mọi chỗ hiện số này đều ghi rõ là chưa đếm.
+function uncounted_(b){return b&&b.map((v,k)=>k===8?null:v)}
+function autoDay_(db,day){
+  const s=sheet_(db,SHIFT_TAB),n=s.getLastRow()-1;
+  return n>0&&s.getRange(2,3,n,3).getValues().some(r=>r[0] instanceof Date&&fmt_(r[0])===day&&r[2]===G.auto);
+}
+function autoSlip_(db,last){
+  const s=sheet_(db,SHIFT_TAB),row=s.getRange(last,1,1,5).getValues()[0];
+  check_(row[4]===G.auto&&row[2] instanceof Date&&row[3] instanceof Date,'This shift was not closed automatically.');
+  const day=fmt_(row[2]),orders=rows_(db,G.orders),ledger=rows_(db,'Transactions'),totals=shiftTotals_(orders,ledger,row[2],row[3]);
+  let outsideRevenue=0,extraRevenue=0;
+  for(const r of ledger)if(r[9]==='VALID'&&r[3]==='INCOME'&&r[10] instanceof Date&&r[10]>=row[2]&&r[10]<=row[3]){if(r[8])extraRevenue+=r[6];else if(r[4]==='Outside POS sales')outsideRevenue+=r[6]}
+  const d=report_(db,'day',orders,ledger,day),p={totals,dayCount:d.count,posRevenue:d.sales-d.outside,dayOutside:d.outside,outsideRevenue,extraRevenue};
+  let b=balances_(db,day);
+  if(b[2]===null&&b[6]!==null&&validBalance_(b[6])){
+    b=balances_(db,day,{day,index:2,amount:b[6]});
+    const c=dailyRow_(db,day);c.s.getRange(c.i,11).setNote('Calculated when the shift closed by itself: opening cash + cash in - cash out. Not counted.');
+  }
+  const t=G.t,m=G.money,bad=autoCheck_(db,orders,day,totals,b),col=slipColumn_(s),old=String(s.getRange(last,col).getValue());
+  const lines=[[t.openCash,b[0]===null?'Not entered':m(b[0])]];
+  if(b[2]!==null)lines.push([t.autoCash,m(b[2])]);else if(b[6]!==null)lines.push([t.expCash,m(b[6])]);
+  lines.push([t.counted,'Not counted, closed automatically'],[t.check,bad.length?bad.length+' to review':'All figures match'],...bad.slice(0,12).map(v=>[t.see,v]));
+  putSlip_(s,last,col,[slipText_(row,row[3],p,null,'',old),...lines.map(v=>v.join(': '))].join('\n'));SpreadsheetApp.flush();
+}
+// Tự kiểm số của ngày: món khớp bill, giảm giá, tiền nhận và tiền thối, số bill trùng, khoản sửa chưa thu, tổng tiền mặt và chuyển khoản.
+function autoCheck_(db,orders,day,totals,b){
+  const bad=[],mine=orders.filter(r=>r[0]&&r[14]==='COMMITTED'&&r[13]!=='CANCELLED'&&r[2] instanceof Date&&fmt_(r[2])===day),sums=new Map(mine.map(r=>[r[0],0])),seen=new Set();
+  for(const v of rows_(db,G.items))if(sums.has(v[1]))sums.set(v[1],sums.get(v[1])+v[6]*v[7]);
+  const wait=new Set(revisions_(db).filter(r=>r[6]==='WAIT').map(r=>r[1])),unpaid=mine.filter(r=>r[13]==='UNPAID');
+  for(const r of mine){
+    const no='Receipt #'+r[1],paid=r[13]==='PAID'||r[13]==='REFUNDED';
+    if(cents_(sums.get(r[0]))!==cents_(r[7])||cents_(r[7]-r[8])!==cents_(r[9]))bad.push(no+' does not match its items');
+    if(paid&&![CASH,BANK].includes(r[10]))bad.push(no+' has no payment method');
+    if(paid&&r[10]===CASH&&cents_(r[11]-r[9])!==cents_(Number(r[12])||0))bad.push(no+': the change is wrong');
+    if(seen.has(r[1]))bad.push(no+' is used twice');seen.add(r[1]);
+    if(wait.has(r[0]))bad.push(no+' has an edit that was not settled');
+  }
+  if(unpaid.length)bad.push(unpaid.length+' unpaid · '+G.money(cents_(unpaid.reduce((s,r)=>s+r[9],0))));
+  if(cents_(totals[1]+totals[2]-totals[3]-totals[4])!==cents_(totals[7]))bad.push('Cash and transfers do not add up to the sales');
+  if(b[0]===null)bad.push('Opening cash was not entered, so the closing cash cannot be calculated');
+  else if(b[6]!==null&&b[6]<0)bad.push('Expected cash is below zero, check the opening cash');
+  return bad;
+}
 function slipColumn_(s){
   const n=s.getLastColumn(),i=s.getRange(1,1,1,n).getValues()[0].indexOf(G.slip);if(i>=0)return i+1;
   const col=Math.max(23,n)+1,have=s.getMaxColumns();if(have<col)s.insertColumnsAfter(have,col-have);
@@ -284,6 +328,7 @@ function gaps_(db,x){
     days[day]={counted:num(r[10]),need:num(r[14]),gap:num(r[16]),why:''};
   }
   const t=sheet_(db,SHIFT_TAB),k=t.getLastRow()-1,at=k<1?-1:t.getRange(1,1,1,t.getLastColumn()).getValues()[0].indexOf(G.slip);
+  if(k>0)for(const r of t.getRange(2,3,k,3).getValues())if(r[0] instanceof Date&&days[fmt_(r[0])]&&r[2]===G.auto)Object.assign(days[fmt_(r[0])],{gap:null,auto:true});
   if(at>=0){const open=t.getRange(2,3,k,1).getValues();t.getRange(2,at+1,k,1).getValues().forEach(([v],i)=>{const d=v&&open[i][0] instanceof Date&&days[fmt_(open[i][0])],w=d&&slipLines_(String(v)).find(a=>a[0]===G.t.why);if(w)d.why=w[1]})}
   return days;
 }
@@ -431,7 +476,9 @@ function dayReport_(token,x){
   const today=saleDay_;
   saleDay_=db=>{check_(x.day<=today(db),'There is no report for this day yet.');return x.day};
   const r=api(token,'report',{period:'day'});
-  r.balances=savedBalances_(SpreadsheetApp.openById(props_().getProperty('db')),x.day);
+  const db=SpreadsheetApp.openById(props_().getProperty('db'));
+  r.balances=savedBalances_(db,x.day);
+  if(r.balances&&autoDay_(db,x.day)){r.auto=true;r.balances=uncounted_(r.balances)}
   return r;
 }
 // balances_ tạo dòng mới khi thiếu, nên ngày cũ đọc thẳng từ bảng, không ghi gì.

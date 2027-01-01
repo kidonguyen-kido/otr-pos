@@ -256,13 +256,13 @@ function closePin(){
 
 /* ---------- Phiếu chốt ca ---------- */
 // Máy chủ trả từng dòng [nhãn, giá trị]. Kẻ một vạch trước mỗi nhóm.
-const slipBreaks=new Set(['Paid receipts','Opening cash','Opening bank balance','Closed before at']),slipLong=new Set(['Reason','Closed before at']);
+const slipBreaks=new Set(['Paid receipts','Opening cash','Opening bank balance','Closed before at','Auto check']),slipLong=new Set(['To check','Reason','Closed before at']);
 const slipPaper=(v,shop)=>'<section class="paper slip w'+(state?.settings.width==='58'?58:80)+'"><h2>'+esc(shop)+'</h2><b>SHIFT CLOSING SLIP</b><hr>'+v.lines.map(([a,b],i)=>(i&&(slipBreaks.has(a)||/^Counted cash|Closing bank balance$/.test(a)&&!v.lines.slice(0,i).some(l=>l[0]===(/^Counted/.test(a)?'Opening cash':'Opening bank balance')))?'<hr>':'')+(slipLong.has(a)?'<div class="left">'+esc(a)+' · '+esc(b)+'</div>':pair(esc(a),esc(b)))).join('')+'<hr><div>Closed by</div><br><br></section>';
 function showSlips(r,shop=state.settings.name,fresh=false){
   const paper=r.slips.map(v=>slipPaper(v,shop)).join('');
   dialog('Closing slip',(fresh?'<div class="done"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25"/><path d="M15 27l8 8 15-17"/></svg><b>Shift closed, slip saved</b></div>':
     '<div class="row daypick"><button type="button" data-act="slip" data-val="'+r.prev+'" aria-label="Previous slip" '+(r.prev?'':'disabled')+'>‹</button><b class="grow">'+(r.day?vn(r.day):'')+'</b><button type="button" data-act="slip" data-val="'+r.next+'" aria-label="Next slip" '+(r.next?'':'disabled')+'>›</button></div>')+
-    (r.slips.some(v=>v.auto)?'<p class="muted">This shift closed by itself at 2 AM, so the cash was not counted.</p>':r.slips.some(v=>v.made)?'<p class="muted">This shift was closed before the app had slips, so this one is rebuilt from Google Sheets.</p>':'')+
+    (r.slips.some(v=>v.auto)?'<p class="muted">This shift closed by itself at 2 AM. The figures were calculated and checked automatically, the cash was not counted.</p>':r.slips.some(v=>v.made)?'<p class="muted">This shift was closed before the app had slips, so this one is rebuilt from Google Sheets.</p>':'')+
     (paper||empty('No closing slip for this day.'))+'<div class="row">'+btn('close','Done','grow')+(paper?btn('print','Print','primary grow'):'')+'</div>');
   $('printer').innerHTML=paper;
 }
@@ -857,7 +857,7 @@ async function loadReport(key,day){
   if(day)return pastReport(day);
   if(key!=='day')return api('report',{period:key});
   const [r,b]=await Promise.all([api('report',{period:key}),api('balances').catch(e=>{if(expired(e))throw e;return null})]);
-  return {...r,balances:b&&b.day===r.label?b.values:null,fix:b&&b.day===r.label?b.fix:undefined};
+  return {...r,balances:b&&b.day===r.label?b.values:null,fix:b&&b.day===r.label?b.fix:undefined,auto:!!b?.auto};
 }
 /* ---------- Phiếu chốt và lịch lệch tiền trong báo cáo ---------- */
 let calOpen=false,calMonth='',calPick='';
@@ -878,13 +878,13 @@ async function drawCal(){
   const m=calMonth,key='report.gaps.'+m,box=$('cal');if(!cache[key])box.innerHTML='<div class="sk"><i></i><i></i><i></i><i></i></div>';
   let days;try{days=cache[key]||(cache[key]=await api('gaps',{month:m}))}catch(e){if(expired(e))return fail(e);if(box.isConnected)box.innerHTML='<p class="bad">'+esc(plain(e))+'</p>';return}
   if(!box.isConnected||m!==calMonth||!calOpen)return;
-  const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate(),lead=(new Date(Date.UTC(y,mo-1,1)).getUTCDay()+6)%7,all=Object.values(days).filter(v=>v.gap!==null),less=all.filter(v=>v.gap<0),more=all.filter(v=>v.gap>0),sum=a=>php(a.reduce((s,v)=>s+v.gap,0));
+  const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate(),lead=(new Date(Date.UTC(y,mo-1,1)).getUTCDay()+6)%7,all=Object.values(days).filter(v=>v.gap!==null&&!v.auto),less=all.filter(v=>v.gap<0),more=all.filter(v=>v.gap>0),sum=a=>php(a.reduce((s,v)=>s+v.gap,0));
   const move=(d,t,x)=>'<button type="button" data-act="calMove" data-val="'+d+'" aria-label="'+t+'" '+(x?'disabled':'')+'>'+(d<0?'‹':'›')+'</button>',v=days[calPick];
   box.innerHTML='<div class="row"><h3 class="grow">Cash, '+pad(mo)+'/'+y+'</h3>'+move(-1,'Previous month')+move(1,'Next month',m>=state.today.slice(0,7))+'</div>'+
     '<div class="calsum"><span class="same">Match '+(all.length-less.length-more.length)+'</span><span class="less">Short '+less.length+(less.length?' · '+signed(sum(less),tag):'')+'</span><span class="more">Over '+more.length+(more.length?' · '+signed(sum(more),tag):'')+'</span></div>'+
     '<div class="days">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(d=>'<small>'+d+'</small>').join('')+'<i></i>'.repeat(lead)+Array.from({length:n},(_,i)=>{
-      const d=m+'-'+pad(i+1),v=days[d],g=v?.gap;return '<button type="button" data-act="calDay" data-val="'+d+'" class="'+(!v||g===null?'none':g<0?'less':g>0?'more':'same')+(d===calPick?' active':'')+'" '+(v?'':'disabled')+'><b>'+(i+1)+'</b><span>'+(!v?'':g===null?'?':g?signed(g,tag):'✓')+'</span></button>'}).join('')+'</div>'+
-    '<div class="calsay">'+(v?'<b>'+vn(calPick)+'</b>'+(v.counted===null?'':pair('Counted',money(v.counted)))+(v.need===null?'<small>The opening cash was not entered, so there is nothing to compare.</small>':pair('Expected',money(v.need)))+(v.gap===null?'':pair('Cash difference',v.gap?signed(v.gap,money):'Matches',v.gap?'bad':'good'))+(v.why?'<p>'+esc(v.why)+'</p>':'')+'<div class="row">'+btn('slip','See slip','grow',calPick)+btn('reportDay','Day report','grow',calPick)+'</div>':'<small>Tap a day for details.</small>')+'</div>';
+      const d=m+'-'+pad(i+1),v=days[d],g=v?.gap;return '<button type="button" data-act="calDay" data-val="'+d+'" class="'+(!v||g===null?'none':g<0?'less':g>0?'more':'same')+(d===calPick?' active':'')+'" '+(v?'':'disabled')+'><b>'+(i+1)+'</b><span>'+(!v?'':v.auto?'auto':g===null?'?':g?signed(g,tag):'✓')+'</span></button>'}).join('')+'</div>'+
+    '<div class="calsay">'+(v?'<b>'+vn(calPick)+'</b>'+(v.counted===null?'':pair(v.auto?'Closing, calculated':'Counted',money(v.counted)))+(v.need===null?'<small>The opening cash was not entered, so there is nothing to compare.</small>':pair('Expected',money(v.need)))+(v.auto?'<small>The shift closed by itself, so the cash was not counted.</small>':'')+(v.gap===null?'':pair('Cash difference',v.gap?signed(v.gap,money):'Matches',v.gap?'bad':'good'))+(v.why?'<p>'+esc(v.why)+'</p>':'')+'<div class="row">'+btn('slip','See slip','grow',calPick)+btn('reportDay','Day report','grow',calPick)+'</div>':'<small>Tap a day for details.</small>')+'</div>';
 }
 /* ---------- Biểu đồ trong báo cáo ---------- */
 // Tính từ các dòng bán hàng có sẵn trong báo cáo, tổng các cột bằng doanh số POS gốc. Không gọi thêm máy chủ.
@@ -935,9 +935,9 @@ function balancePanel(r){
   if(r.past&&(!r.balances||r.balances[0]===null&&r.balances[2]===null))return head+'<article><small>No cash count was saved for this day.</small></article>';
   if(!r.balances)return head+'<article><small>The cash count could not be loaded. Reopen Reports to try again.</small></article>';
   const a=r.balances,show=v=>v===null?'—':money(v),live=!r.past&&!shut();
-  return head+(live?'<small>Enter the opening cash here. After saving, you can correct it once that day. The closing cash is filled in when you close the shift.</small>':'')+[0].map(k=>
+  return head+(live?'<small>Enter the opening cash here. After saving, you can correct it once that day. The closing cash is filled in when you close the shift, or calculated if the shift closes by itself at 2 AM.</small>':'')+[0].map(k=>
     '<article>'+(a[k]===null&&live?'<div class="row"><span class="grow">Opening</span>'+btn('enterBalance','Enter amount','',k)+'</div>':pair('Opening',show(a[k]))+(r.fix?'<small class="fixed">Corrected at '+esc(r.fix.at)+', was '+money(r.fix.from)+'</small>':live&&r.fix===null?btn('fixBalance','Correct opening cash (1 time)','full'):''))+pair('Cash in − out this shift',show(a[k+4]))+pair('Expected closing',show(a[k+6]))+
-      pair('Actual closing',a[k+2]===null&&live?'<small>Filled when closing</small>':show(a[k+2]))+pair('Difference',a[k+8]?signed(a[k+8],money):a[k+8]===0?'Matches':'—',a[k+8]?'bad':'')+'</article>').join('');
+      pair(r.auto?'Closing, calculated':'Actual closing',a[k+2]===null&&live?'<small>Filled when closing</small>':show(a[k+2]))+pair('Difference',r.auto?'Not counted':a[k+8]?signed(a[k+8],money):a[k+8]===0?'Matches':'—',a[k+8]?'bad':'')+(r.auto?'<small>'+(a[k+2]===null?'This shift closed by itself. The closing cash could not be calculated, check the opening cash.':'This shift closed by itself, so the closing cash is opening + cash in − cash out. Nobody counted it.')+'</small>':'')+'</article>').join('');
 }
 function enterBalance(){
   const index=0,day=report.label,label='Opening cash';
